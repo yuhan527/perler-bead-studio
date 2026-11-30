@@ -1,0 +1,372 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useStudioStore } from '../composables/useStudioStore'
+import { buildProjectJson, parseProjectJson } from '../utils/projectStorage'
+import {
+  exportFullBlueprintPng,
+  sanitizeFilename,
+  triggerBlobDownload
+} from '../utils/blueprintExporter'
+import AppIcon from './AppIcon.vue'
+
+const emit = defineEmits<{
+  (e: 'open-resize'): void
+  (e: 'open-converter'): void
+  (e: 'open-export'): void
+}>()
+
+const store = useStudioStore()
+const jsonInputRef = ref<HTMLInputElement | null>(null)
+const isDirectExporting = ref(false)
+
+async function handleQuickDirectExport() {
+  if (isDirectExporting.value) return
+  isDirectExporting.value = true
+  try {
+    await exportFullBlueprintPng({
+      title: store.title.value,
+      width: store.width.value,
+      height: store.height.value,
+      grid: store.grid.value,
+      paletteSeries: store.paletteSeries.value,
+      renderStyle: store.viewOptions.renderStyle,
+      showCodes: true,
+      pegboardSize: store.viewOptions.pegboardSize,
+      showPegboardLines: false
+    })
+    store.showToast('已直接导出不分板超清完整图纸 (PNG)', 'success')
+  } catch (err) {
+    store.showToast(err instanceof Error ? err.message : '整图导出失败', 'warning')
+  } finally {
+    isDirectExporting.value = false
+  }
+}
+
+function handleExportJson() {
+  const json = buildProjectJson({
+    title: store.title.value,
+    width: store.width.value,
+    height: store.height.value,
+    paletteSeries: store.paletteSeries.value,
+    grid: store.grid.value,
+    completedCodes: Array.from(store.completedCodes.value)
+  })
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8' })
+  const safeName = sanitizeFilename(store.title.value)
+  triggerBlobDownload(blob, `${safeName}_${store.width.value}x${store.height.value}.json`)
+  store.showToast('已导出图纸工程文件 (.json)', 'success')
+}
+
+function triggerImportJson() {
+  jsonInputRef.value?.click()
+}
+
+async function onJsonFileSelected(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  try {
+    const text = await file.text()
+    const parsed = parseProjectJson(text)
+    store.loadProjectData(parsed)
+  } catch (err) {
+    store.showToast(err instanceof Error ? err.message : '导入工程文件失败', 'warning')
+  } finally {
+    input.value = ''
+  }
+}
+</script>
+
+<template>
+  <header class="top-toolbar studio-card">
+    <div class="toolbar-left">
+      <div class="brand">
+        <span class="brand-badge">
+          <span class="bead-dot" />
+        </span>
+        <div class="brand-text">
+          <span class="brand-name">拼豆像素图纸工作台</span>
+          <span class="brand-sub">BlueprintStudio Pro</span>
+        </div>
+      </div>
+
+      <div class="divider" />
+
+      <div class="title-field" title="点击修改图纸名称（用于导出标题栏与文件名）">
+        <span class="title-prefix">命名</span>
+        <input
+          v-model="store.title.value"
+          class="studio-input title-input"
+          type="text"
+          maxlength="40"
+          placeholder="输入图纸名称..."
+        />
+      </div>
+
+      <button class="studio-btn" title="切换画布尺寸预设或自定义宽高" @click="emit('open-resize')">
+        <AppIcon name="resize" :size="14" />
+        <span class="mono">{{ store.width.value }}×{{ store.height.value }}</span>
+      </button>
+    </div>
+
+    <div class="toolbar-center">
+      <!-- 221 / 291 Mard Standard Palette Switcher -->
+      <div class="palette-lock-box" title="色库锁定：图片转图纸与自动配色严格限制在当前选定色库中">
+        <span class="lock-label">Mard 色库</span>
+        <div class="pill-toggle">
+          <button
+            :class="{ active: store.paletteSeries.value === '221' }"
+            @click="store.setPaletteSeries('221')"
+          >
+            标准 221色
+          </button>
+          <button
+            :class="{ active: store.paletteSeries.value === '291' }"
+            @click="store.setPaletteSeries('291')"
+          >
+            全量 291色
+          </button>
+        </div>
+      </div>
+
+      <label
+        class="effect-filter-toggle"
+        title="默认开启：Delta E 色彩匹配时自动排除珠光/温变/果冻/透明/夜光/光变等特殊效果色"
+      >
+        <input type="checkbox" v-model="store.excludeSpecialEffects.value" />
+        <span>匹配排除特效色</span>
+      </label>
+    </div>
+
+    <div class="toolbar-right">
+      <button class="studio-btn sage" @click="emit('open-converter')">
+        <AppIcon name="image" :size="15" />
+        <span>图片转图纸</span>
+      </button>
+
+      <button
+        class="studio-btn primary"
+        :disabled="isDirectExporting"
+        title="不分板，一键直接下载完整超清拼豆制作图纸 PNG"
+        @click="handleQuickDirectExport"
+      >
+        <AppIcon name="download" :size="15" />
+        <span>直出整图 PNG</span>
+      </button>
+
+      <button
+        class="studio-btn"
+        title="打开导出中心：可选真实烫豆质感、分板打包 ZIP 或纯像素 PNG"
+        @click="emit('open-export')"
+      >
+        <AppIcon name="layers" :size="14" />
+        <span>更多/分板导出</span>
+      </button>
+
+      <div class="divider" />
+
+      <button class="studio-btn" title="导入 .json 工程文件" @click="triggerImportJson">
+        <AppIcon name="upload" :size="14" />
+        <span>导入</span>
+      </button>
+      <button class="studio-btn" title="保存 .json 工程文件" @click="handleExportJson">
+        <AppIcon name="save" :size="14" />
+        <span>工程</span>
+      </button>
+      <input
+        ref="jsonInputRef"
+        type="file"
+        accept=".json,application/json"
+        style="display: none"
+        @change="onJsonFileSelected"
+      />
+
+      <button
+        class="studio-btn icon-only"
+        :title="store.theme.value === 'light' ? '切换暖调暗黑护眼模式' : '切换日间治愈手账模式'"
+        @click="store.toggleTheme()"
+      >
+        <AppIcon :name="store.theme.value === 'light' ? 'moon' : 'sun'" :size="15" />
+      </button>
+    </div>
+  </header>
+</template>
+
+<style scoped>
+.top-toolbar {
+  min-height: 54px;
+  padding: 8px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-shrink: 0;
+  border-radius: 16px;
+}
+
+.toolbar-left,
+.toolbar-center,
+.toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.brand-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 11px;
+  background: linear-gradient(135deg, var(--accent) 0%, #eca26b 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 10px rgba(217, 111, 73, 0.32);
+}
+
+.bead-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 3.5px solid #fffdf9;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.brand-name {
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+}
+
+.brand-sub {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.divider {
+  width: 1px;
+  height: 22px;
+  background: var(--border-subtle);
+  margin: 0 2px;
+}
+
+.title-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.title-prefix {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.title-input {
+  width: 162px;
+  font-weight: 600;
+}
+
+.palette-lock-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lock-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.effect-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  padding: 4px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card-soft);
+  cursor: pointer;
+  user-select: none;
+}
+
+.effect-filter-toggle input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+@media (max-width: 1240px) {
+  .brand-sub,
+  .lock-label {
+    display: none;
+  }
+  .title-input {
+    width: 130px;
+  }
+}
+
+@media (max-width: 860px) {
+  .top-toolbar {
+    min-height: 46px;
+    padding: 6px 10px;
+    gap: 6px;
+    border-radius: 14px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .top-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .toolbar-left,
+  .toolbar-right {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    gap: 5px;
+  }
+
+  .toolbar-center,
+  .brand-text,
+  .title-field,
+  .divider {
+    display: none;
+  }
+
+  .brand-badge {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+  }
+
+  .studio-btn {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+
+  .studio-btn.icon-only {
+    width: 30px;
+    padding: 0;
+  }
+}
+</style>

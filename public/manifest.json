@@ -1,0 +1,18 @@
+{
+  "name": "拼豆像素图纸工作台 · BlueprintStudio Pro",
+  "short_name": "拼豆工作台",
+  "description": "专业级 104×104 拼豆像素图纸工作台，支持 221/291 Mard 色卡、CIELAB 图片转图纸与超清分板导出",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f6f0e6",
+  "theme_color": "#d96f49",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

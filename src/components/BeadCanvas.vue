@@ -1,0 +1,1483 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { CellDelta } from '../types/bead'
+import { getBeadByCode } from '../data/beadPalette'
+import { useStudioStore } from '../composables/useStudioStore'
+import { bresenhamLine, getSymmetricPoints } from '../utils/drawingAlgorithms'
+import { drawMeltedBeadCell } from '../utils/blueprintExporter'
+import AppIcon from './AppIcon.vue'
+
+const store = useStudioStore()
+
+const viewportRef = ref<HTMLDivElement | null>(null)
+const mainCanvasRef = ref<HTMLCanvasElement | null>(null)
+const overlayCanvasRef = ref<HTMLCanvasElement | null>(null)
+const textCanvasRef = ref<HTMLCanvasElement | null>(null)
+
+// Viewport logical dimensions (CSS px)
+const viewW = ref(800)
+const viewH = ref(600)
+
+// Camera transform: cellSize (CSS px per grid cell) + top-left board offset in viewport CSS px
+const cellSize = ref(16)
+const panX = ref(60)
+const panY = ref(50)
+
+const MIN_CELL = 4
+const MAX_CELL = 64
+const RULER_TOP = 26
+const RULER_LEFT = 32
+
+// Hysteresis thresholds around 14px to prevent flicker while zooming
+const TEXT_HIDE_THRESHOLD = 13
+const TEXT_SHOW_THRESHOLD = 16
+const TEXT_DEBOUNCE_MS = 150
+let textVisibleByHysteresis = cellSize.value >= 14
+let textDebounceTimer: ReturnType<typeof setTimeout> | null = null
+let isZoomingOrPanning = false
+
+// Interaction state
+const isSpaceDown = ref(false)
+const isPanning = ref(false)
+const isPinching = ref(false)
+const hoverCell = ref<{ x: number; y: number } | null>(null)
+
+let panStartClientX = 0
+let panStartClientY = 0
+let panStartX = 0
+let panStartY = 0
+
+// Multi-touch pointer tracking for pinch-to-zoom + two-finger pan
+const activePointers = new Map<number, { x: number; y: number }>()
+let pinchStartDist = 0
+let pinchStartMidX = 0
+let pinchStartMidY = 0
+let pinchStartCellSize = 16
+let pinchStartPanX = 0
+let pinchStartPanY = 0
+let suppressStrokeUntilAllUp = false
+
+let isDrawing = false
+let activeStrokeMode: 'brush' | 'eraser' = 'brush'
+let lastDrawX = -1
+let lastDrawY = -1
+// Map<cellIndex, originalPrevCode> for deduplicated incremental delta recording per stroke
+const strokeOriginalMap = new Map<number, string | null>()
+
+// ==================== Offscreen Caches (Zero 10,816-cell full redraw on pan/zoom/highlight) ====================
+const BEAD_CACHE_CELL = 24
+let offscreenBaseCanvas: HTMLCanvasElement | null = null
+let offscreenBaseStyle: 'flat' | 'bead' | null = null
+let offscreenBaseW = 0
+let offscreenBaseH = 0
+let offscreenTheme: string | null = null
+const beadSpriteCache = new Map<string, HTMLCanvasElement>()
+
+// Cached static overlay (dim mask + gridlines + rulers) so 2Hz highlight animation ONLY strokes outlines
+let staticHighlightCanvas: HTMLCanvasElement | null = null
+let staticHighlightDirty = true
+
+// rAF scheduling flags
+let rafMainPending = false
+let rafOverlayPending = false
+let highlightAnimRafId: number | null = null
+
+const hoveredBead = computed(() => {
+  const hc = hoverCell.value
+  if (!hc) return null
+  const code = store.grid.value[hc.y * store.width.value + hc.x]
+  return code ? getBeadByCode(code) ?? null : null
+})
+
+const highlightedBead = computed(() =>
+  store.highlightCode.value ? getBeadByCode(store.highlightCode.value) ?? null : null
+)
+
+const zoomPercent = computed(() => Math.round((cellSize.value / 16) * 100))
+
+function getCssVar(name: string, fallback: string): string {
+  const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return val || fallback
+}
+
+function getBeadSprite(code: string): HTMLCanvasElement | null {
+  let sprite = beadSpriteCache.get(code)
+  if (sprite) return sprite
+  const bead = getBeadByCode(code)
+  if (!bead) return null
+  sprite = document.createElement('canvas')
+  sprite.width = BEAD_CACHE_CELL
+  sprite.height = BEAD_CACHE_CELL
+  const sctx = sprite.getContext('2d')
+  if (!sctx) return null
+  drawMeltedBeadCell(sctx, 0, 0, BEAD_CACHE_CELL, bead)
+  beadSpriteCache.set(code, sprite)
+  return sprite
+}
+
+/**
+ * Rebuilds or incrementally patches the offscreen base board cache.
+ */
+function ensureOffscreenBase(dirtyIndices: number[] | null) {
+  const w = store.width.value
+  const h = store.height.value
+  const style = store.viewOptions.renderStyle
+  const theme = store.theme.value
+  const unit = style === 'bead' ? BEAD_CACHE_CELL : 1
+  const targetW = w * unit
+  const targetH = h * unit
+
+  const needsFullRebuild =
+    !offscreenBaseCanvas ||
+    offscreenBaseStyle !== style ||
+    offscreenBaseW !== w ||
+    offscreenBaseH !== h ||
+    offscreenTheme !== theme ||
+    dirtyIndices === null
+
+  if (!offscreenBaseCanvas) {
+    offscreenBaseCanvas = document.createElement('canvas')
+  }
+
+  if (needsFullRebuild) {
+    offscreenBaseCanvas.width = targetW
+    offscreenBaseCanvas.height = targetH
+    offscreenBaseStyle = style
+    offscreenBaseW = w
+    offscreenBaseH = h
+    offscreenTheme = theme
+  }
+
+  const ctx = offscreenBaseCanvas.getContext('2d')
+  if (!ctx) return
+
+  const canvasBg = getCssVar('--canvas-bg', '#ffffff')
+  const emptyDot = getCssVar('--canvas-empty-dot', 'rgba(155,138,122,0.26)')
+  const grid = store.grid.value
+
+  const drawSingleBaseCell = (idx: number) => {
+    const x = idx % w
+    const y = (idx - x) / w
+    const code = grid[idx]
+
+    if (style === 'flat') {
+      if (!code) {
+        ctx.fillStyle = canvasBg
+        ctx.fillRect(x, y, 1, 1)
+      } else {
+        const bead = getBeadByCode(code)
+        ctx.fillStyle = bead ? bead.hex : canvasBg
+        ctx.fillRect(x, y, 1, 1)
+      }
+    } else {
+      const px = x * BEAD_CACHE_CELL
+      const py = y * BEAD_CACHE_CELL
+      ctx.fillStyle = canvasBg
+      ctx.fillRect(px, py, BEAD_CACHE_CELL, BEAD_CACHE_CELL)
+      if (!code) {
+        ctx.fillStyle = emptyDot
+        ctx.beginPath()
+        ctx.arc(px + BEAD_CACHE_CELL / 2, py + BEAD_CACHE_CELL / 2, 1.8, 0, Math.PI * 2)
+        ctx.fill()
+      } else {
+        const sprite = getBeadSprite(code)
+        if (sprite) {
+          ctx.drawImage(sprite, px, py)
+        }
+      }
+    }
+  }
+
+  if (needsFullRebuild) {
+    ctx.fillStyle = canvasBg
+    ctx.fillRect(0, 0, targetW, targetH)
+    for (let i = 0; i < grid.length; i++) {
+      if (style === 'flat' && grid[i] === null) continue
+      drawSingleBaseCell(i)
+    }
+  } else if (dirtyIndices) {
+    for (let i = 0; i < dirtyIndices.length; i++) {
+      drawSingleBaseCell(dirtyIndices[i])
+    }
+  }
+}
+
+function syncCanvasResolution(canvas: HTMLCanvasElement | null): CanvasRenderingContext2D | null {
+  if (!canvas) return null
+  const dpr = window.devicePixelRatio || 1
+  const targetW = Math.max(1, Math.round(viewW.value * dpr))
+  const targetH = Math.max(1, Math.round(viewH.value * dpr))
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW
+    canvas.height = targetH
+  }
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  return ctx
+}
+
+// ==================== Layer 1: Main Base Board Render ====================
+function renderMainLayer() {
+  rafMainPending = false
+  const ctx = syncCanvasResolution(mainCanvasRef.value)
+  if (!ctx) return
+
+  ctx.clearRect(0, 0, viewW.value, viewH.value)
+  if (!offscreenBaseCanvas) {
+    ensureOffscreenBase(null)
+  }
+  if (!offscreenBaseCanvas) return
+
+  const bw = store.width.value * cellSize.value
+  const bh = store.height.value * cellSize.value
+
+  // Soft board elevation shadow
+  ctx.save()
+  ctx.shadowColor = store.theme.value === 'dark' ? 'rgba(0, 0, 0, 0.45)' : 'rgba(65, 45, 25, 0.14)'
+  ctx.shadowBlur = 18
+  ctx.shadowOffsetY = 6
+  ctx.fillStyle = getCssVar('--canvas-bg', '#ffffff')
+  ctx.fillRect(panX.value, panY.value, bw, bh)
+  ctx.restore()
+
+  // Blit cached offscreen board in a single GPU-accelerated drawImage call
+  ctx.save()
+  ctx.imageSmoothingEnabled = store.viewOptions.renderStyle === 'bead'
+  ctx.drawImage(offscreenBaseCanvas, panX.value, panY.value, bw, bh)
+  ctx.restore()
+}
+
+function scheduleMainRender() {
+  if (rafMainPending) return
+  rafMainPending = true
+  requestAnimationFrame(renderMainLayer)
+}
+
+// ==================== Layer 2: Overlay (Gridlines, Pegboard Red Lines, Rulers, Hover, BOM Highlight) ====================
+function drawGridAndRulers(ctx: CanvasRenderingContext2D) {
+  const w = store.width.value
+  const h = store.height.value
+  const cs = cellSize.value
+  const ox = panX.value
+  const oy = panY.value
+  const bw = w * cs
+  const bh = h * cs
+  const opts = store.viewOptions
+  const isDark = store.theme.value === 'dark'
+
+  // Clip grid lines to board rect
+  ctx.save()
+  const visLeft = Math.max(0, Math.floor((0 - ox) / cs))
+  const visRight = Math.min(w, Math.ceil((viewW.value - ox) / cs))
+  const visTop = Math.max(0, Math.floor((0 - oy) / cs))
+  const visBottom = Math.min(h, Math.ceil((viewH.value - oy) / cs))
+
+  // 1-cell fine grid (hide when too dense < 5px)
+  if (opts.showGrid && cs >= 5) {
+    ctx.strokeStyle = isDark ? 'rgba(255, 245, 232, 0.11)' : 'rgba(60, 48, 38, 0.15)'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    for (let c = visLeft; c <= visRight; c++) {
+      const x = Math.round(ox + c * cs) + 0.5
+      ctx.moveTo(x, Math.max(0, oy))
+      ctx.lineTo(x, Math.min(viewH.value, oy + bh))
+    }
+    for (let r = visTop; r <= visBottom; r++) {
+      const y = Math.round(oy + r * cs) + 0.5
+      ctx.moveTo(Math.max(0, ox), y)
+      ctx.lineTo(Math.min(viewW.value, ox + bw), y)
+    }
+    ctx.stroke()
+  }
+
+  // 5-cell minor reference lines
+  if (opts.showSubGrid5) {
+    ctx.strokeStyle = isDark ? 'rgba(255, 236, 214, 0.25)' : 'rgba(62, 46, 34, 0.34)'
+    ctx.lineWidth = 1.2
+    ctx.beginPath()
+    for (let c = Math.ceil(visLeft / 5) * 5; c <= visRight; c += 5) {
+      if (c <= 0 || c >= w || c % 10 === 0) continue
+      const x = Math.round(ox + c * cs) + 0.5
+      ctx.moveTo(x, Math.max(0, oy))
+      ctx.lineTo(x, Math.min(viewH.value, oy + bh))
+    }
+    for (let r = Math.ceil(visTop / 5) * 5; r <= visBottom; r += 5) {
+      if (r <= 0 || r >= h || r % 10 === 0) continue
+      const y = Math.round(oy + r * cs) + 0.5
+      ctx.moveTo(Math.max(0, ox), y)
+      ctx.lineTo(Math.min(viewW.value, ox + bw), y)
+    }
+    ctx.stroke()
+  }
+
+  // 10-cell major reference lines
+  if (opts.showMajorGrid10) {
+    ctx.strokeStyle = isDark ? 'rgba(248, 224, 198, 0.52)' : 'rgba(42, 30, 22, 0.62)'
+    ctx.lineWidth = 1.6
+    ctx.beginPath()
+    for (let c = Math.ceil(visLeft / 10) * 10; c <= visRight; c += 10) {
+      if (c <= 0 || c >= w) continue
+      const x = Math.round(ox + c * cs) + 0.5
+      ctx.moveTo(x, Math.max(0, oy))
+      ctx.lineTo(x, Math.min(viewH.value, oy + bh))
+    }
+    for (let r = Math.ceil(visTop / 10) * 10; r <= visBottom; r += 10) {
+      if (r <= 0 || r >= h) continue
+      const y = Math.round(oy + r * cs) + 0.5
+      ctx.moveTo(Math.max(0, ox), y)
+      ctx.lineTo(Math.min(viewW.value, ox + bw), y)
+    }
+    ctx.stroke()
+  }
+
+  // Physical Pegboard Split Red Dashed Lines (e.g. every 52 cells for 104x104 -> 4 boards)
+  if (opts.showPegboardLines) {
+    const pSize = opts.pegboardSize
+    ctx.save()
+    ctx.strokeStyle = '#E11D48'
+    ctx.lineWidth = 2.2
+    ctx.setLineDash([7, 5])
+    ctx.beginPath()
+    for (let c = pSize; c < w; c += pSize) {
+      const x = Math.round(ox + c * cs) + 0.5
+      ctx.moveTo(x, oy)
+      ctx.lineTo(x, oy + bh)
+    }
+    for (let r = pSize; r < h; r += pSize) {
+      const y = Math.round(oy + r * cs) + 0.5
+      ctx.moveTo(ox, y)
+      ctx.lineTo(ox + bw, y)
+    }
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  // Symmetry guide lines when symmetry is active
+  if (store.symmetryMode.value !== 'none') {
+    ctx.save()
+    ctx.strokeStyle = 'rgba(217, 111, 73, 0.72)'
+    ctx.lineWidth = 1.5
+    ctx.setLineDash([4, 4])
+    ctx.beginPath()
+    if (store.symmetryMode.value === 'horizontal' || store.symmetryMode.value === 'quad') {
+      const mx = ox + bw / 2
+      ctx.moveTo(mx, oy)
+      ctx.lineTo(mx, oy + bh)
+    }
+    if (store.symmetryMode.value === 'vertical' || store.symmetryMode.value === 'quad') {
+      const my = oy + bh / 2
+      ctx.moveTo(ox, my)
+      ctx.lineTo(ox + bw, my)
+    }
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  // Outer board border
+  ctx.strokeStyle = isDark ? 'rgba(240, 224, 206, 0.55)' : 'rgba(54, 40, 28, 0.55)'
+  ctx.lineWidth = 1.5
+  ctx.strokeRect(ox, oy, bw, bh)
+  ctx.restore()
+
+  // Synchronized Top X-Axis & Left Y-Axis Coordinate Rulers
+  if (opts.showRulers) {
+    const rulerBg = getCssVar('--ruler-bg', '#f6efe4')
+    const rulerBorder = getCssVar('--ruler-border', '#dfd2c0')
+    const rulerText = getCssVar('--ruler-text', '#7a6b5e')
+    const rulerMajor = getCssVar('--ruler-text-major', '#2d221b')
+
+    // Top X ruler bar
+    ctx.fillStyle = rulerBg
+    ctx.fillRect(0, 0, viewW.value, RULER_TOP)
+    // Left Y ruler bar
+    ctx.fillRect(0, 0, RULER_LEFT, viewH.value)
+
+    ctx.strokeStyle = rulerBorder
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.moveTo(0, RULER_TOP + 0.5)
+    ctx.lineTo(viewW.value, RULER_TOP + 0.5)
+    ctx.moveTo(RULER_LEFT + 0.5, 0)
+    ctx.lineTo(RULER_LEFT + 0.5, viewH.value)
+    ctx.stroke()
+
+    const step = cs >= 20 ? 1 : cs >= 11 ? 2 : cs >= 6 ? 5 : 10
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+
+    // X numbers
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(RULER_LEFT, 0, viewW.value - RULER_LEFT, RULER_TOP)
+    ctx.clip()
+    for (let c = Math.max(0, visLeft); c < Math.min(w, visRight); c++) {
+      const num = c + 1
+      if (num !== 1 && num % step !== 0 && num !== w) continue
+      const cx = ox + c * cs + cs / 2
+      const isHover = hoverCell.value?.x === c
+      const isMajor = num % 10 === 0
+
+      if (isHover) {
+        ctx.fillStyle = 'rgba(217, 111, 73, 0.22)'
+        ctx.fillRect(ox + c * cs, 0, cs, RULER_TOP)
+      }
+      ctx.fillStyle = isHover ? '#D96F49' : isMajor ? rulerMajor : rulerText
+      ctx.font = `${isMajor || isHover ? '700' : '500'} 10px "JetBrains Mono", Consolas, monospace`
+      ctx.fillText(String(num), cx, RULER_TOP / 2 + 0.5)
+    }
+    ctx.restore()
+
+    // Y numbers
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(0, RULER_TOP, RULER_LEFT, viewH.value - RULER_TOP)
+    ctx.clip()
+    for (let r = Math.max(0, visTop); r < Math.min(h, visBottom); r++) {
+      const num = r + 1
+      if (num !== 1 && num % step !== 0 && num !== h) continue
+      const cy = oy + r * cs + cs / 2
+      const isHover = hoverCell.value?.y === r
+      const isMajor = num % 10 === 0
+
+      if (isHover) {
+        ctx.fillStyle = 'rgba(217, 111, 73, 0.22)'
+        ctx.fillRect(0, oy + r * cs, RULER_LEFT, cs)
+      }
+      ctx.fillStyle = isHover ? '#D96F49' : isMajor ? rulerMajor : rulerText
+      ctx.font = `${isMajor || isHover ? '700' : '500'} 10px "JetBrains Mono", Consolas, monospace`
+      ctx.fillText(String(num), RULER_LEFT / 2, cy + 0.5)
+    }
+    ctx.restore()
+
+    // Corner label box
+    ctx.fillStyle = rulerBg
+    ctx.fillRect(0, 0, RULER_LEFT, RULER_TOP)
+    ctx.strokeStyle = rulerBorder
+    ctx.strokeRect(0.5, 0.5, RULER_LEFT, RULER_TOP)
+    ctx.fillStyle = rulerText
+    ctx.font = '700 9px "JetBrains Mono", Consolas, monospace'
+    ctx.fillText('X/Y', RULER_LEFT / 2, RULER_TOP / 2 + 0.5)
+  }
+}
+
+/**
+ * Rebuilds the cached semi-transparent dim mask for the active BOM highlight color
+ * ONLY when highlightCode, pan/zoom, or grid changes (NOT on every animation frame!).
+ */
+function rebuildStaticHighlightMask() {
+  staticHighlightDirty = false
+  const code = store.highlightCode.value
+  if (!code) {
+    staticHighlightCanvas = null
+    return
+  }
+
+  const dpr = window.devicePixelRatio || 1
+  const tw = Math.max(1, Math.round(viewW.value * dpr))
+  const th = Math.max(1, Math.round(viewH.value * dpr))
+  if (!staticHighlightCanvas) {
+    staticHighlightCanvas = document.createElement('canvas')
+  }
+  if (staticHighlightCanvas.width !== tw || staticHighlightCanvas.height !== th) {
+    staticHighlightCanvas.width = tw
+    staticHighlightCanvas.height = th
+  }
+  const mctx = staticHighlightCanvas.getContext('2d')
+  if (!mctx) return
+
+  mctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  mctx.clearRect(0, 0, viewW.value, viewH.value)
+
+  const w = store.width.value
+  const h = store.height.value
+  const cs = cellSize.value
+  const ox = panX.value
+  const oy = panY.value
+
+  // Dim non-matching cells across the board rect
+  mctx.fillStyle = store.theme.value === 'dark' ? 'rgba(10, 8, 6, 0.68)' : 'rgba(26, 20, 15, 0.58)'
+  mctx.fillRect(ox, oy, w * cs, h * cs)
+
+  // Punch out ONLY the highlighted color's cell coordinates (O(K), never O(10,816))
+  const indices = store.boardStats.value.colorIndexMap.get(code)
+  if (indices && indices.length > 0) {
+    mctx.globalCompositeOperation = 'destination-out'
+    for (let i = 0; i < indices.length; i++) {
+      const idx = indices[i]
+      const x = idx % w
+      const y = (idx - x) / w
+      const px = ox + x * cs
+      const py = oy + y * cs
+      if (px + cs < 0 || py + cs < 0 || px > viewW.value || py > viewH.value) continue
+      mctx.fillRect(px, py, cs, cs)
+    }
+    mctx.globalCompositeOperation = 'source-over'
+  }
+}
+
+function drawHoverCursor(ctx: CanvasRenderingContext2D) {
+  const hc = hoverCell.value
+  if (
+    !hc ||
+    isPanning.value ||
+    isPinching.value ||
+    isSpaceDown.value ||
+    store.activeTool.value === 'hand'
+  ) {
+    return
+  }
+
+  const w = store.width.value
+  const h = store.height.value
+  const cs = cellSize.value
+  const ox = panX.value
+  const oy = panY.value
+
+  const pts =
+    store.activeTool.value === 'eyedropper'
+      ? [hc]
+      : getSymmetricPoints(hc.x, hc.y, w, h, store.symmetryMode.value)
+
+  ctx.save()
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]
+    const px = ox + p.x * cs
+    const py = oy + p.y * cs
+    ctx.strokeStyle = i === 0 ? '#D96F49' : 'rgba(217, 111, 73, 0.65)'
+    ctx.lineWidth = 2
+    ctx.strokeRect(px + 1, py + 1, Math.max(1, cs - 2), Math.max(1, cs - 2))
+  }
+  ctx.restore()
+}
+
+function renderOverlayLayer(timestamp = performance.now()) {
+  rafOverlayPending = false
+  const ctx = syncCanvasResolution(overlayCanvasRef.value)
+  if (!ctx) return
+
+  ctx.clearRect(0, 0, viewW.value, viewH.value)
+
+  const hCode = store.highlightCode.value
+  if (hCode) {
+    if (staticHighlightDirty || !staticHighlightCanvas) {
+      rebuildStaticHighlightMask()
+    }
+    // 1. Blit pre-built dim mask
+    if (staticHighlightCanvas) {
+      ctx.drawImage(staticHighlightCanvas, 0, 0, viewW.value, viewH.value)
+    }
+
+    // 2. Draw ONLY 2Hz pulsing border strokes on highlighted cells (no 10,816-cell redraw!)
+    const indices = store.boardStats.value.colorIndexMap.get(hCode)
+    if (indices && indices.length > 0) {
+      const w = store.width.value
+      const cs = cellSize.value
+      const ox = panX.value
+      const oy = panY.value
+      // Smooth 2Hz pulse wave (2 full cycles per second)
+      const pulse = 0.5 + 0.5 * Math.sin((timestamp / 1000) * Math.PI * 2 * 2)
+      const alpha = 0.35 + pulse * 0.65
+
+      ctx.save()
+      ctx.strokeStyle = `rgba(255, 232, 102, ${alpha.toFixed(3)})`
+      ctx.lineWidth = Math.max(1.8, Math.min(3.2, cs * 0.14))
+      ctx.beginPath()
+      for (let i = 0; i < indices.length; i++) {
+        const idx = indices[i]
+        const x = idx % w
+        const y = (idx - x) / w
+        const px = ox + x * cs
+        const py = oy + y * cs
+        if (px + cs < 0 || py + cs < 0 || px > viewW.value || py > viewH.value) continue
+        ctx.rect(px + 1, py + 1, Math.max(1, cs - 2), Math.max(1, cs - 2))
+      }
+      ctx.stroke()
+      ctx.restore()
+    }
+  }
+
+  drawGridAndRulers(ctx)
+  drawHoverCursor(ctx)
+}
+
+function scheduleOverlayRender() {
+  if (store.highlightCode.value) return // highlight loop already drives overlay
+  if (rafOverlayPending) return
+  rafOverlayPending = true
+  requestAnimationFrame((ts) => renderOverlayLayer(ts))
+}
+
+function startHighlightLoop() {
+  if (highlightAnimRafId !== null) return
+  const tick = (ts: number) => {
+    if (!store.highlightCode.value) {
+      highlightAnimRafId = null
+      renderOverlayLayer(ts)
+      return
+    }
+    renderOverlayLayer(ts)
+    highlightAnimRafId = requestAnimationFrame(tick)
+  }
+  highlightAnimRafId = requestAnimationFrame(tick)
+}
+
+function stopHighlightLoop() {
+  if (highlightAnimRafId !== null) {
+    cancelAnimationFrame(highlightAnimRafId)
+    highlightAnimRafId = null
+  }
+}
+
+// ==================== Layer 3: Debounced Hysteresis Bead Code Text Layer ====================
+function updateHysteresisState(cs: number) {
+  if (textVisibleByHysteresis && cs < TEXT_HIDE_THRESHOLD) {
+    textVisibleByHysteresis = false
+  } else if (!textVisibleByHysteresis && cs >= TEXT_SHOW_THRESHOLD) {
+    textVisibleByHysteresis = true
+  }
+}
+
+function clearTextLayer() {
+  const ctx = syncCanvasResolution(textCanvasRef.value)
+  if (!ctx) return
+  ctx.clearRect(0, 0, viewW.value, viewH.value)
+}
+
+function renderTextLayerNow() {
+  isZoomingOrPanning = false
+  const ctx = syncCanvasResolution(textCanvasRef.value)
+  if (!ctx) return
+  ctx.clearRect(0, 0, viewW.value, viewH.value)
+
+  if (!store.viewOptions.showCodes) return
+  updateHysteresisState(cellSize.value)
+  if (!textVisibleByHysteresis || cellSize.value < TEXT_HIDE_THRESHOLD) return
+
+  const w = store.width.value
+  const h = store.height.value
+  const cs = cellSize.value
+  const ox = panX.value
+  const oy = panY.value
+  const grid = store.grid.value
+
+  const topClip = store.viewOptions.showRulers ? RULER_TOP : 0
+  const leftClip = store.viewOptions.showRulers ? RULER_LEFT : 0
+
+  // Viewport frustum culling
+  const colStart = Math.max(0, Math.floor((leftClip - ox) / cs))
+  const colEnd = Math.min(w - 1, Math.ceil((viewW.value - ox) / cs))
+  const rowStart = Math.max(0, Math.floor((topClip - oy) / cs))
+  const rowEnd = Math.min(h - 1, Math.ceil((viewH.value - oy) / cs))
+
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(leftClip, topClip, viewW.value - leftClip, viewH.value - topClip)
+  ctx.clip()
+
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  const baseFont = Math.max(7, Math.min(13, Math.floor(cs * 0.3)))
+  const font3 = `700 ${baseFont}px "JetBrains Mono", Consolas, monospace`
+  const font4 = `700 ${Math.max(6, baseFont - 1.5)}px "JetBrains Mono", Consolas, monospace`
+
+  for (let y = rowStart; y <= rowEnd; y++) {
+    const cy = oy + y * cs + cs * 0.52
+    for (let x = colStart; x <= colEnd; x++) {
+      const code = grid[y * w + x]
+      if (!code) continue
+      const bead = getBeadByCode(code)
+      if (!bead) continue
+      ctx.font = code.length >= 4 ? font4 : font3
+      ctx.fillStyle = bead.textColor
+      ctx.fillText(code, ox + x * cs + cs * 0.5, cy)
+    }
+  }
+  ctx.restore()
+}
+
+/**
+ * Debounced 150ms text layer scheduler.
+ * During active zoom/pan, text layout is NOT recalculated to preserve 60fps fluidity.
+ */
+function scheduleTextRenderDebounced(clearImmediately = false) {
+  if (clearImmediately) {
+    isZoomingOrPanning = true
+    clearTextLayer()
+  }
+  if (textDebounceTimer !== null) {
+    clearTimeout(textDebounceTimer)
+  }
+  textDebounceTimer = setTimeout(() => {
+    textDebounceTimer = null
+    renderTextLayerNow()
+  }, TEXT_DEBOUNCE_MS)
+}
+
+// ==================== Viewport Fit & Zoom Helpers ====================
+function fitToScreen() {
+  const padLeft = store.viewOptions.showRulers ? RULER_LEFT + 20 : 24
+  const padTop = store.viewOptions.showRulers ? RULER_TOP + 20 : 24
+  const padRight = 24
+  const padBottom = 54
+  const availW = Math.max(120, viewW.value - padLeft - padRight)
+  const availH = Math.max(120, viewH.value - padTop - padBottom)
+
+  const fitted = Math.min(availW / store.width.value, availH / store.height.value)
+  const nextCell = Math.max(MIN_CELL, Math.min(36, Math.floor(fitted * 10) / 10))
+  cellSize.value = nextCell
+  textVisibleByHysteresis = nextCell >= 14
+
+  const bw = store.width.value * nextCell
+  const bh = store.height.value * nextCell
+  panX.value = Math.round(padLeft + (availW - bw) / 2)
+  panY.value = Math.round(padTop + (availH - bh) / 2)
+
+  staticHighlightDirty = true
+  scheduleMainRender()
+  scheduleOverlayRender()
+  scheduleTextRenderDebounced(true)
+}
+
+function zoomAtPoint(factor: number, anchorX: number, anchorY: number) {
+  const oldCs = cellSize.value
+  const nextCs = Math.max(MIN_CELL, Math.min(MAX_CELL, oldCs * factor))
+  if (Math.abs(nextCs - oldCs) < 0.001) return
+
+  const worldX = (anchorX - panX.value) / oldCs
+  const worldY = (anchorY - panY.value) / oldCs
+  cellSize.value = nextCs
+  panX.value = anchorX - worldX * nextCs
+  panY.value = anchorY - worldY * nextCs
+
+  staticHighlightDirty = true
+  scheduleMainRender()
+  scheduleOverlayRender()
+  scheduleTextRenderDebounced(true)
+}
+
+function zoomIn() {
+  zoomAtPoint(1.22, viewW.value / 2, viewH.value / 2)
+}
+
+function zoomOut() {
+  zoomAtPoint(1 / 1.22, viewW.value / 2, viewH.value / 2)
+}
+
+defineExpose({ fitToScreen, zoomIn, zoomOut, cellSize })
+
+// ==================== Pointer & Keyboard Interaction ====================
+function clientToGrid(clientX: number, clientY: number): { x: number; y: number } | null {
+  const el = viewportRef.value
+  if (!el) return null
+  const rect = el.getBoundingClientRect()
+  const vx = clientX - rect.left
+  const vy = clientY - rect.top
+  if (store.viewOptions.showRulers && (vx < RULER_LEFT || vy < RULER_TOP)) {
+    return null
+  }
+  const gx = Math.floor((vx - panX.value) / cellSize.value)
+  const gy = Math.floor((vy - panY.value) / cellSize.value)
+  if (gx < 0 || gx >= store.width.value || gy < 0 || gy >= store.height.value) {
+    return null
+  }
+  return { x: gx, y: gy }
+}
+
+function applyStrokeSegment(x0: number, y0: number, x1: number, y1: number) {
+  const w = store.width.value
+  const h = store.height.value
+  const targetVal = activeStrokeMode === 'eraser' ? null : store.activeColorCode.value
+  const linePts = bresenhamLine(x0, y0, x1, y1)
+  const updates: Array<{ index: number; next: string | null }> = []
+  const grid = store.grid.value
+
+  for (let i = 0; i < linePts.length; i++) {
+    const pt = linePts[i]
+    const symPts = getSymmetricPoints(pt.x, pt.y, w, h, store.symmetryMode.value)
+    for (let j = 0; j < symPts.length; j++) {
+      const sp = symPts[j]
+      const idx = sp.y * w + sp.x
+      const curVal = grid[idx]
+      if (curVal !== targetVal) {
+        if (!strokeOriginalMap.has(idx)) {
+          strokeOriginalMap.set(idx, curVal)
+        }
+        updates.push({ index: idx, next: targetVal })
+      }
+    }
+  }
+
+  if (updates.length > 0) {
+    store.paintCellsLive(updates)
+  }
+}
+
+function finishStroke() {
+  if (!isDrawing) return
+  isDrawing = false
+  lastDrawX = -1
+  lastDrawY = -1
+
+  if (strokeOriginalMap.size > 0) {
+    const grid = store.grid.value
+    const deltas: CellDelta[] = []
+    for (const [index, prev] of strokeOriginalMap.entries()) {
+      const next = grid[index]
+      if (prev !== next) {
+        deltas.push({ index, prev, next })
+      }
+    }
+    const label =
+      activeStrokeMode === 'eraser'
+        ? '橡皮擦除'
+        : `画笔绘制 (${store.activeColorCode.value})`
+    store.commitStrokeDeltas(deltas, label)
+    strokeOriginalMap.clear()
+  }
+}
+
+function abortActiveStrokeAndRevert() {
+  if (!isDrawing) return
+  isDrawing = false
+  lastDrawX = -1
+  lastDrawY = -1
+  if (strokeOriginalMap.size > 0) {
+    const revertUpdates: Array<{ index: number; next: string | null }> = []
+    for (const [index, prev] of strokeOriginalMap.entries()) {
+      revertUpdates.push({ index, next: prev })
+    }
+    store.paintCellsLive(revertUpdates)
+    strokeOriginalMap.clear()
+  }
+}
+
+function getViewportPoint(e: PointerEvent): { x: number; y: number } {
+  const el = viewportRef.value
+  if (!el) return { x: e.clientX, y: e.clientY }
+  const rect = el.getBoundingClientRect()
+  return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+}
+
+function beginPinchGesture() {
+  const pts = Array.from(activePointers.values())
+  if (pts.length < 2) return
+  const p1 = pts[0]
+  const p2 = pts[1]
+  pinchStartDist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y))
+  pinchStartMidX = (p1.x + p2.x) * 0.5
+  pinchStartMidY = (p1.y + p2.y) * 0.5
+  pinchStartCellSize = cellSize.value
+  pinchStartPanX = panX.value
+  pinchStartPanY = panY.value
+  isPinching.value = true
+  isPanning.value = false
+  suppressStrokeUntilAllUp = true
+  scheduleTextRenderDebounced(true)
+}
+
+function onPointerDown(e: PointerEvent) {
+  const el = viewportRef.value
+  if (!el) return
+  try {
+    el.setPointerCapture(e.pointerId)
+  } catch {
+    // ignore synthetic pointer capture errors
+  }
+
+  const vp = getViewportPoint(e)
+  activePointers.set(e.pointerId, vp)
+
+  // Two-finger touch => cancel any accidental 1-pixel start dot and enter pinch-zoom + pan!
+  if (activePointers.size === 2) {
+    abortActiveStrokeAndRevert()
+    beginPinchGesture()
+    return
+  }
+
+  if (activePointers.size > 2 || suppressStrokeUntilAllUp) return
+
+  // Middle mouse button, Spacebar + drag, OR Hand/Browse tool => Pan
+  if (
+    e.button === 1 ||
+    (e.button === 0 && (isSpaceDown.value || store.activeTool.value === 'hand'))
+  ) {
+    e.preventDefault()
+    isPanning.value = true
+    panStartClientX = e.clientX
+    panStartClientY = e.clientY
+    panStartX = panX.value
+    panStartY = panY.value
+    scheduleTextRenderDebounced(true)
+    return
+  }
+
+  const cell = clientToGrid(e.clientX, e.clientY)
+  if (!cell) return
+
+  // Right-click => quick erase stroke
+  if (e.button === 2) {
+    e.preventDefault()
+    isDrawing = true
+    activeStrokeMode = 'eraser'
+    strokeOriginalMap.clear()
+    lastDrawX = cell.x
+    lastDrawY = cell.y
+    applyStrokeSegment(cell.x, cell.y, cell.x, cell.y)
+    return
+  }
+
+  if (e.button !== 0) return
+
+  const tool = store.activeTool.value
+  if (tool === 'eyedropper') {
+    const code = store.grid.value[cell.y * store.width.value + cell.x]
+    if (code) {
+      store.selectColor(code, { fromEyedropper: true })
+    } else {
+      store.showToast('当前格子为空位，无色号可吸取', 'info')
+    }
+    return
+  }
+
+  if (tool === 'bucket') {
+    store.bucketFillAt(cell.x, cell.y)
+    return
+  }
+
+  // Brush or Eraser
+  isDrawing = true
+  activeStrokeMode = tool === 'eraser' ? 'eraser' : 'brush'
+  strokeOriginalMap.clear()
+  lastDrawX = cell.x
+  lastDrawY = cell.y
+  applyStrokeSegment(cell.x, cell.y, cell.x, cell.y)
+}
+
+function onPointerMove(e: PointerEvent) {
+  if (activePointers.has(e.pointerId)) {
+    activePointers.set(e.pointerId, getViewportPoint(e))
+  }
+
+  if (isPinching.value && activePointers.size >= 2) {
+    const pts = Array.from(activePointers.values())
+    const p1 = pts[0]
+    const p2 = pts[1]
+    const curDist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y))
+    const curMidX = (p1.x + p2.x) * 0.5
+    const curMidY = (p1.y + p2.y) * 0.5
+
+    const scale = curDist / pinchStartDist
+    const nextCs = Math.max(MIN_CELL, Math.min(MAX_CELL, pinchStartCellSize * scale))
+    const worldX = (pinchStartMidX - pinchStartPanX) / pinchStartCellSize
+    const worldY = (pinchStartMidY - pinchStartPanY) / pinchStartCellSize
+
+    cellSize.value = nextCs
+    panX.value = curMidX - worldX * nextCs
+    panY.value = curMidY - worldY * nextCs
+
+    staticHighlightDirty = true
+    scheduleMainRender()
+    scheduleOverlayRender()
+    scheduleTextRenderDebounced(true)
+    return
+  }
+
+  if (isPanning.value) {
+    panX.value = panStartX + (e.clientX - panStartClientX)
+    panY.value = panStartY + (e.clientY - panStartClientY)
+    staticHighlightDirty = true
+    scheduleMainRender()
+    scheduleOverlayRender()
+    scheduleTextRenderDebounced(true)
+    return
+  }
+
+  // Only show hover cursor for mouse/pen (avoid sticky hover box on touch)
+  if (e.pointerType !== 'touch') {
+    const cell = clientToGrid(e.clientX, e.clientY)
+    const prevHover = hoverCell.value
+    if (
+      (cell?.x ?? -1) !== (prevHover?.x ?? -1) ||
+      (cell?.y ?? -1) !== (prevHover?.y ?? -1)
+    ) {
+      hoverCell.value = cell
+      scheduleOverlayRender()
+    }
+  }
+
+  if (isDrawing) {
+    const cell = clientToGrid(e.clientX, e.clientY)
+    if (cell) {
+      if (lastDrawX !== -1 && lastDrawY !== -1) {
+        applyStrokeSegment(lastDrawX, lastDrawY, cell.x, cell.y)
+      } else {
+        applyStrokeSegment(cell.x, cell.y, cell.x, cell.y)
+      }
+      lastDrawX = cell.x
+      lastDrawY = cell.y
+    }
+  }
+}
+
+function onPointerUp(e: PointerEvent) {
+  const el = viewportRef.value
+  if (el && el.hasPointerCapture(e.pointerId)) {
+    el.releasePointerCapture(e.pointerId)
+  }
+  activePointers.delete(e.pointerId)
+
+  if (isPinching.value) {
+    if (activePointers.size < 2) {
+      isPinching.value = false
+      scheduleTextRenderDebounced(false)
+    }
+    if (activePointers.size === 0) {
+      suppressStrokeUntilAllUp = false
+    }
+    return
+  }
+
+  if (activePointers.size === 0) {
+    suppressStrokeUntilAllUp = false
+  }
+
+  if (isPanning.value) {
+    isPanning.value = false
+    scheduleTextRenderDebounced(false)
+    return
+  }
+  finishStroke()
+}
+
+function onPointerLeave() {
+  hoverCell.value = null
+  scheduleOverlayRender()
+}
+
+function onWheel(e: WheelEvent) {
+  e.preventDefault()
+  const el = viewportRef.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  const mx = e.clientX - rect.left
+  const my = e.clientY - rect.top
+  const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14
+  zoomAtPoint(factor, mx, my)
+}
+
+function onKeyDown(e: KeyboardEvent) {
+  const tag = (e.target as HTMLElement | null)?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+
+  if (e.code === 'Space' && !isSpaceDown.value) {
+    e.preventDefault()
+    isSpaceDown.value = true
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault()
+    if (e.shiftKey) store.redo()
+    else store.undo()
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+    e.preventDefault()
+    store.redo()
+  } else if (e.key.toLowerCase() === 'b') {
+    store.activeTool.value = 'brush'
+  } else if (e.key.toLowerCase() === 'e') {
+    store.activeTool.value = 'eraser'
+  } else if (e.key.toLowerCase() === 'g') {
+    store.activeTool.value = 'bucket'
+  } else if (e.key.toLowerCase() === 'i') {
+    store.activeTool.value = 'eyedropper'
+  } else if (e.key.toLowerCase() === 'h') {
+    store.activeTool.value = 'hand'
+  } else if (e.key === 'Escape' && store.highlightCode.value) {
+    store.clearHighlight()
+  }
+}
+
+function onKeyUp(e: KeyboardEvent) {
+  if (e.code === 'Space') {
+    isSpaceDown.value = false
+  }
+}
+
+// ==================== Reactive Watchers & Lifecycle ====================
+let resizeObserver: ResizeObserver | null = null
+
+watch(
+  () => store.gridVersion.value,
+  () => {
+    ensureOffscreenBase(store.dirtyIndices.value)
+    staticHighlightDirty = true
+    scheduleMainRender()
+    scheduleOverlayRender()
+    if (!isZoomingOrPanning) {
+      renderTextLayerNow()
+    }
+  }
+)
+
+watch(
+  [() => store.width.value, () => store.height.value],
+  () => {
+    ensureOffscreenBase(null)
+    fitToScreen()
+  }
+)
+
+watch(
+  () => store.viewOptions.renderStyle,
+  () => {
+    ensureOffscreenBase(null)
+    scheduleMainRender()
+  }
+)
+
+watch(
+  () => store.theme.value,
+  () => {
+    ensureOffscreenBase(null)
+    staticHighlightDirty = true
+    scheduleMainRender()
+    scheduleOverlayRender()
+    renderTextLayerNow()
+  }
+)
+
+watch(
+  () => [
+    store.viewOptions.showGrid,
+    store.viewOptions.showSubGrid5,
+    store.viewOptions.showMajorGrid10,
+    store.viewOptions.showPegboardLines,
+    store.viewOptions.pegboardSize,
+    store.viewOptions.showRulers,
+    store.symmetryMode.value
+  ],
+  () => {
+    scheduleOverlayRender()
+    renderTextLayerNow()
+  }
+)
+
+watch(
+  () => store.viewOptions.showCodes,
+  () => {
+    renderTextLayerNow()
+  }
+)
+
+watch(
+  () => store.highlightCode.value,
+  (code) => {
+    staticHighlightDirty = true
+    if (code) {
+      startHighlightLoop()
+    } else {
+      stopHighlightLoop()
+      scheduleOverlayRender()
+    }
+  }
+)
+
+onMounted(() => {
+  const el = viewportRef.value
+  if (el) {
+    viewW.value = el.clientWidth || 800
+    viewH.value = el.clientHeight || 600
+    resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        viewW.value = Math.max(100, Math.round(entry.contentRect.width))
+        viewH.value = Math.max(100, Math.round(entry.contentRect.height))
+      }
+      staticHighlightDirty = true
+      scheduleMainRender()
+      scheduleOverlayRender()
+      scheduleTextRenderDebounced(false)
+    })
+    resizeObserver.observe(el)
+  }
+
+  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('keyup', onKeyUp)
+
+  ensureOffscreenBase(null)
+  fitToScreen()
+})
+
+onBeforeUnmount(() => {
+  stopHighlightLoop()
+  if (textDebounceTimer !== null) clearTimeout(textDebounceTimer)
+  if (resizeObserver) resizeObserver.disconnect()
+  window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('keyup', onKeyUp)
+})
+</script>
+
+<template>
+  <div class="canvas-stage-wrapper studio-card">
+    <!-- Highlight Active Banner -->
+    <div v-if="highlightedBead" class="highlight-banner">
+      <span
+        class="highlight-dot"
+        :style="{ backgroundColor: highlightedBead.hex }"
+      />
+      <span>
+        手工作业高亮追踪：<strong>{{ highlightedBead.code }} {{ highlightedBead.name }}</strong>
+        （共 {{ store.boardStats.value.colorIndexMap.get(highlightedBead.code)?.length ?? 0 }} 颗，2Hz 闪烁提示中）
+      </span>
+      <button class="studio-btn" @click="store.clearHighlight()">
+        <AppIcon name="close" :size="13" /> 退出高亮 (Esc)
+      </button>
+    </div>
+
+    <!-- 3-Layer High-Performance Canvas Viewport -->
+    <div
+      ref="viewportRef"
+      class="canvas-viewport"
+      :class="{
+        'cursor-grab': (isSpaceDown || store.activeTool.value === 'hand') && !isPanning,
+        'cursor-grabbing': isPanning,
+        'cursor-eyedropper': !isSpaceDown && store.activeTool.value === 'eyedropper'
+      }"
+      @pointerdown="onPointerDown"
+      @pointermove="onPointerMove"
+      @pointerup="onPointerUp"
+      @pointercancel="onPointerUp"
+      @pointerleave="onPointerLeave"
+      @wheel="onWheel"
+      @contextmenu.prevent
+    >
+      <canvas ref="mainCanvasRef" class="canvas-layer" />
+      <canvas ref="overlayCanvasRef" class="canvas-layer" />
+      <canvas ref="textCanvasRef" class="canvas-layer" />
+    </div>
+
+    <!-- Bottom Floating Telemetry & Zoom HUD -->
+    <div class="canvas-hud">
+      <div class="hud-group">
+        <span class="hud-chip mono">
+          画布 {{ store.width.value }}×{{ store.height.value }}
+        </span>
+        <span class="hud-chip mono" v-if="hoverCell">
+          X:{{ hoverCell.x + 1 }} Y:{{ hoverCell.y + 1 }}
+        </span>
+        <span class="hud-chip" v-if="hoveredBead">
+          <span class="mini-swatch" :style="{ backgroundColor: hoveredBead.hex }" />
+          <strong class="mono">{{ hoveredBead.code }}</strong>
+          <span>{{ hoveredBead.name }}</span>
+        </span>
+        <span class="hud-hint" v-else>
+          滚轮缩放 · 空格/中键平移 · 右键快擦
+        </span>
+      </div>
+
+      <div class="hud-group">
+        <span
+          v-if="store.viewOptions.showCodes && cellSize < 14"
+          class="hud-chip subtle"
+          title="单格小于 14px 时自动隐藏格内色号，放大画布后自动清晰显示"
+        >
+          缩放过小已自动隐藏色号
+        </span>
+        <button class="hud-btn" title="缩小" @click="zoomOut">
+          <AppIcon name="zoom-out" :size="14" />
+        </button>
+        <span class="hud-zoom mono">{{ zoomPercent }}% ({{ Math.round(cellSize) }}px)</span>
+        <button class="hud-btn" title="放大" @click="zoomIn">
+          <AppIcon name="zoom-in" :size="14" />
+        </button>
+        <button class="hud-btn fit" title="居中适配屏幕" @click="fitToScreen">
+          <AppIcon name="fit" :size="14" /> 适配
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.canvas-stage-wrapper {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--bg-canvas-stage);
+  background-image: var(--dot-pattern);
+  background-size: 16px 16px;
+}
+
+.highlight-banner {
+  position: absolute;
+  top: 34px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--bg-card);
+  border: 1.5px solid var(--accent);
+  box-shadow: var(--shadow-modal);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.highlight-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  flex-shrink: 0;
+}
+
+.canvas-viewport {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+}
+
+.canvas-viewport.cursor-grab {
+  cursor: grab;
+}
+
+.canvas-viewport.cursor-grabbing {
+  cursor: grabbing;
+}
+
+.canvas-viewport.cursor-eyedropper {
+  cursor: copy;
+}
+
+.canvas-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.canvas-hud {
+  position: absolute;
+  left: 44px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.hud-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-card) 92%, transparent);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+
+.hud-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-primary);
+  padding: 0 4px;
+}
+
+.hud-chip.subtle {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.hud-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 0 4px;
+}
+
+.mini-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.22);
+}
+
+.hud-zoom {
+  font-size: 11px;
+  color: var(--text-secondary);
+  min-width: 74px;
+  text-align: center;
+}
+
+.hud-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 7px;
+  color: var(--text-primary);
+  font-size: 11px;
+}
+
+.hud-btn:hover {
+  background: var(--bg-hover);
+}
+
+.hud-btn.fit {
+  padding: 0 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+@media (max-width: 860px) {
+  .highlight-banner {
+    top: 30px;
+    max-width: calc(100% - 16px);
+    padding: 5px 10px;
+    font-size: 11px;
+    gap: 6px;
+    white-space: normal;
+  }
+
+  .canvas-hud {
+    left: 36px;
+    right: 8px;
+    bottom: 8px;
+    gap: 6px;
+  }
+
+  .hud-hint,
+  .hud-chip.subtle {
+    display: none;
+  }
+
+  .hud-group {
+    padding: 4px 7px;
+    gap: 4px;
+  }
+
+  .hud-zoom {
+    min-width: 46px;
+    font-size: 10.5px;
+  }
+}
+</style>

@@ -1,0 +1,971 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import type { ConvertOptions } from '../types/bead'
+import { getBeadByCode } from '../data/beadPalette'
+import { useStudioStore } from '../composables/useStudioStore'
+import { rgbToHex } from '../utils/colorScience'
+import {
+  convertImageToBeadGrid,
+  sampleImageColorAt,
+  type ConversionResult
+} from '../utils/imageConverter'
+import { exportFullBlueprintPng } from '../utils/blueprintExporter'
+import AppIcon from './AppIcon.vue'
+
+const emit = defineEmits<{
+  (e: 'close'): void
+}>()
+
+const store = useStudioStore()
+
+const fileInputRef = ref<HTMLInputElement | null>(null)
+const previewCanvasRef = ref<HTMLCanvasElement | null>(null)
+const sourceImgRef = ref<HTMLImageElement | null>(null)
+
+const isDragOver = ref(false)
+const sourceUrl = ref<string | null>(null)
+const loadedImage = ref<HTMLImageElement | null>(null)
+const isPickingBg = ref(false)
+const lastResult = ref<ConversionResult | null>(null)
+const convertMs = ref<number>(0)
+
+const opts = reactive<ConvertOptions>({
+  targetWidth: Math.min(104, store.width.value),
+  targetHeight: Math.min(104, store.height.value),
+  fitMode: 'cover',
+  deltaEMetric: 'ciede2000',
+  useColorLimit: true,
+  maxColors: 32,
+  dithering: false,
+  ditherStrength: 65,
+  sharpen: 25,
+  brightness: 0,
+  contrast: 0,
+  saturation: 0,
+  removeBg: false,
+  bgColor: [255, 255, 255],
+  bgTolerance: 36,
+  bgEdgeOnly: true,
+  paletteSeries: store.paletteSeries.value,
+  excludeSpecialEffects: store.excludeSpecialEffects.value
+})
+
+const bgHex = computed(() => rgbToHex(opts.bgColor[0], opts.bgColor[1], opts.bgColor[2]))
+
+const sizePresets = [29, 40, 52, 58, 80, 104]
+
+function setSquarePreset(n: number) {
+  opts.targetWidth = n
+  opts.targetHeight = n
+}
+
+/**
+ * Matches target dimensions to the uploaded image's exact aspect ratio with long side = maxEdge
+ * so landscape/portrait photos never waste beads on blank Contain margins.
+ */
+function fitAspectToMax(maxEdge = 104) {
+  const img = loadedImage.value
+  if (!img) {
+    setSquarePreset(maxEdge)
+    return
+  }
+  const srcW = img.naturalWidth || img.width
+  const srcH = img.naturalHeight || img.height
+  if (srcW >= srcH) {
+    opts.targetWidth = maxEdge
+    opts.targetHeight = Math.max(8, Math.round((maxEdge * srcH) / srcW))
+  } else {
+    opts.targetHeight = maxEdge
+    opts.targetWidth = Math.max(8, Math.round((maxEdge * srcW) / srcH))
+  }
+  opts.fitMode = 'cover'
+}
+
+/**
+ * One-click preset optimized for photorealistic portraits / complex illustrations:
+ * max 104 long-edge aspect ratio + 291 solid tones (includes skin gradients G22-G27) +
+ * gentle sharpen + soft Floyd-Steinberg dithering + generous color count.
+ */
+function applyPortraitHdPreset() {
+  fitAspectToMax(104)
+  opts.paletteSeries = '291'
+  opts.excludeSpecialEffects = true
+  opts.deltaEMetric = 'ciede2000'
+  opts.useColorLimit = true
+  opts.maxColors = 48
+  opts.sharpen = 35
+  opts.dithering = true
+  opts.ditherStrength = 55
+  store.showToast('已应用人像高清方案（104格按比例 + 扩展肤色 + 锐化 + 柔和抖动）', 'success')
+}
+
+function clampTargetSize() {
+  opts.targetWidth = Math.max(4, Math.min(104, Math.round(opts.targetWidth || 40)))
+  opts.targetHeight = Math.max(4, Math.min(104, Math.round(opts.targetHeight || 40)))
+}
+
+function loadFile(file: File) {
+  if (!file.type.startsWith('image/')) {
+    store.showToast('请上传 PNG / JPG / WebP / GIF 图片文件', 'warning')
+    return
+  }
+  if (sourceUrl.value) {
+    URL.revokeObjectURL(sourceUrl.value)
+  }
+  // Auto-suggest uploaded filename (without extension) as blueprint title
+  const baseName = file.name.replace(/\.[^.]+$/, '').trim()
+  if (baseName) {
+    store.title.value = baseName.slice(0, 40)
+  }
+  const url = URL.createObjectURL(file)
+  sourceUrl.value = url
+
+  const img = new Image()
+  img.onload = () => {
+    loadedImage.value = img
+    // Auto-sample top-left corner as initial candidate solid background color
+    opts.bgColor = sampleImageColorAt(img, 0.01, 0.01)
+    runConversionNow()
+  }
+  img.src = url
+}
+
+function onFileChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (file) loadFile(file)
+  input.value = ''
+}
+
+function onDrop(e: DragEvent) {
+  isDragOver.value = false
+  const file = e.dataTransfer?.files?.[0]
+  if (file) loadFile(file)
+}
+
+function onSourceImageClick(e: MouseEvent) {
+  const imgEl = sourceImgRef.value
+  const img = loadedImage.value
+  if (!imgEl || !img) return
+
+  const rect = imgEl.getBoundingClientRect()
+  const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+  const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
+  opts.bgColor = sampleImageColorAt(img, normX, normY)
+  opts.removeBg = true
+  isPickingBg.value = false
+  store.showToast(`已吸取背景色 ${bgHex.value} 并启用纯色去背`, 'info')
+}
+
+function renderPreviewCanvas(result: ConversionResult) {
+  const canvas = previewCanvasRef.value
+  if (!canvas) return
+  // Render at high crisp internal resolution (Retina-friendly)
+  const dpr = Math.min(2, window.devicePixelRatio || 1)
+  const targetBox = Math.round(340 * dpr)
+  const cellPx = Math.max(4, Math.floor(targetBox / Math.max(result.width, result.height)))
+  canvas.width = result.width * cellPx
+  canvas.height = result.height * cellPx
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+
+  // Checkerboard background for transparent/empty bead cells
+  const chk = Math.max(4, Math.floor(cellPx / 2))
+  for (let py = 0; py < canvas.height; py += chk) {
+    for (let px = 0; px < canvas.width; px += chk) {
+      const dark = ((Math.floor(px / chk) + Math.floor(py / chk)) & 1) === 1
+      ctx.fillStyle = dark ? '#E2DBD0' : '#F8F4ED'
+      ctx.fillRect(px, py, chk, chk)
+    }
+  }
+
+  for (let y = 0; y < result.height; y++) {
+    for (let x = 0; x < result.width; x++) {
+      const code = result.grid[y * result.width + x]
+      if (!code) continue
+      const bead = getBeadByCode(code)
+      if (!bead) continue
+      ctx.fillStyle = bead.hex
+      ctx.fillRect(x * cellPx, y * cellPx, cellPx, cellPx)
+    }
+  }
+
+  // Subtle pixel grid when cellPx >= 6
+  if (cellPx >= 6) {
+    ctx.strokeStyle = 'rgba(40, 30, 20, 0.14)'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    for (let x = 0; x <= result.width; x++) {
+      const px = x * cellPx + 0.5
+      ctx.moveTo(px, 0)
+      ctx.lineTo(px, canvas.height)
+    }
+    for (let y = 0; y <= result.height; y++) {
+      const py = y * cellPx + 0.5
+      ctx.moveTo(0, py)
+      ctx.lineTo(canvas.width, py)
+    }
+    ctx.stroke()
+  }
+}
+
+function runConversionNow() {
+  const img = loadedImage.value
+  if (!img) return
+  clampTargetSize()
+  const t0 = performance.now()
+  const res = convertImageToBeadGrid(img, { ...opts })
+  convertMs.value = Math.round(performance.now() - t0)
+  lastResult.value = res
+  renderPreviewCanvas(res)
+}
+
+let debounceTimer: ReturnType<typeof setTimeout> | null = null
+function scheduleConversion() {
+  if (!loadedImage.value) return
+  if (debounceTimer !== null) clearTimeout(debounceTimer)
+  debounceTimer = setTimeout(() => {
+    debounceTimer = null
+    runConversionNow()
+  }, 45)
+}
+
+watch(
+  () => ({ ...opts, bgColor: [...opts.bgColor] }),
+  scheduleConversion,
+  { deep: true }
+)
+
+function resetColorAdjust() {
+  opts.brightness = 0
+  opts.contrast = 0
+  opts.saturation = 0
+  opts.sharpen = 25
+}
+
+const isExportingDirect = ref(false)
+
+async function handleDirectExportPng() {
+  if (!lastResult.value) return
+  isExportingDirect.value = true
+  try {
+    await exportFullBlueprintPng({
+      title: store.title.value,
+      width: lastResult.value.width,
+      height: lastResult.value.height,
+      grid: lastResult.value.grid,
+      paletteSeries: opts.paletteSeries,
+      renderStyle: store.viewOptions.renderStyle,
+      showCodes: true,
+      pegboardSize: store.viewOptions.pegboardSize,
+      showPegboardLines: false
+    })
+    store.showToast('已直接导出不分板超清完整图纸 (PNG)', 'success')
+  } catch (err) {
+    store.showToast(err instanceof Error ? err.message : '直接导出图纸失败', 'warning')
+  } finally {
+    isExportingDirect.value = false
+  }
+}
+
+function handleApplyToCanvas() {
+  if (!lastResult.value) return
+  if (store.paletteSeries.value !== opts.paletteSeries) {
+    store.setPaletteSeries(opts.paletteSeries)
+  }
+  store.excludeSpecialEffects.value = opts.excludeSpecialEffects
+  store.applyConvertedGrid(
+    lastResult.value.grid,
+    lastResult.value.width,
+    lastResult.value.height
+  )
+  emit('close')
+}
+
+onBeforeUnmount(() => {
+  if (debounceTimer !== null) clearTimeout(debounceTimer)
+  if (sourceUrl.value) URL.revokeObjectURL(sourceUrl.value)
+})
+</script>
+
+<template>
+  <div class="modal-overlay" @click.self="emit('close')">
+    <div class="modal-panel converter-modal">
+      <div class="modal-header">
+        <h3 class="modal-title">
+          <AppIcon name="image" :size="18" /> 图片一键转拼豆图纸引擎 (CIELAB 感知色彩映射)
+        </h3>
+        <button class="studio-btn icon-only" @click="emit('close')">
+          <AppIcon name="close" :size="16" />
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Quick Clarity Bar (Always visible above preview, even on compact windows) -->
+        <div v-if="sourceUrl" class="quick-hd-bar">
+          <div class="quick-title-row">
+            <span class="quick-name-label">图纸命名</span>
+            <input
+              v-model="store.title.value"
+              class="studio-input quick-name-input"
+              type="text"
+              maxlength="40"
+              placeholder="输入图纸名称..."
+            />
+          </div>
+          <span class="quick-label">
+            当前格数 <strong class="mono">{{ opts.targetWidth }}×{{ opts.targetHeight }}</strong>
+            <span class="quick-tip">（格数越多越高清，人像建议 ≥80 格）</span>
+          </span>
+          <div class="quick-actions">
+            <button
+              class="mini-chip"
+              title="按原图长宽比铺满最大 104 格，不浪费空白边"
+              @click="fitAspectToMax(104)"
+            >
+              按原图比例 104 格
+            </button>
+            <button
+              class="mini-chip active"
+              title="104格按比例 + 291扩展肤色 + 锐化 + 柔和抖动"
+              @click="applyPortraitHdPreset"
+            >
+              <AppIcon name="sparkle" :size="11" /> 一键人像高清预设
+            </button>
+          </div>
+        </div>
+
+        <div class="converter-layout">
+          <!-- Left & Center: Upload / Visual Previews -->
+          <div class="preview-column">
+            <div
+              v-if="!sourceUrl"
+              class="drop-zone"
+              :class="{ over: isDragOver }"
+              @dragover.prevent="isDragOver = true"
+              @dragleave="isDragOver = false"
+              @drop.prevent="onDrop"
+              @click="fileInputRef?.click()"
+            >
+              <div class="drop-icon">
+                <AppIcon name="upload" :size="32" />
+              </div>
+              <h4>拖拽图片到此处，或点击选择本地图片</h4>
+              <p>支持 PNG（自动识别 Alpha 透明通道）、JPG、WebP、GIF · 最大转换 104×104 拼豆图纸</p>
+              <button class="studio-btn primary" type="button">选择本地图片</button>
+            </div>
+
+            <div v-else class="dual-preview">
+              <div class="preview-card">
+                <div class="preview-card-head">
+                  <span>原图（点击任意像素吸取去背色）</span>
+                  <button class="link-btn" @click="fileInputRef?.click()">更换图片</button>
+                </div>
+                <div
+                  class="source-stage"
+                  :class="{ picking: isPickingBg }"
+                  @click="onSourceImageClick"
+                >
+                  <img ref="sourceImgRef" :src="sourceUrl" alt="Source Preview" />
+                </div>
+                <div class="preview-foot">
+                  <span>透明像素 (Alpha=0) 自动设为空位，不消耗拼豆</span>
+                </div>
+              </div>
+
+              <div class="preview-card">
+                <div class="preview-card-head">
+                  <span>拼豆图纸实时预览</span>
+                  <span v-if="lastResult" class="mono speed-tag">{{ convertMs }}ms</span>
+                </div>
+                <div class="result-stage">
+                  <canvas ref="previewCanvasRef" class="result-canvas" />
+                </div>
+                <div class="preview-foot" v-if="lastResult">
+                  <span class="mono">
+                    {{ lastResult.width }}×{{ lastResult.height }} ·
+                    <strong>{{ lastResult.totalBeads }}</strong> 颗 ·
+                    <strong>{{ lastResult.uniqueColors }}</strong> 色
+                  </span>
+                  <span class="mono">
+                    2.6mm约 {{ ((lastResult.width * 2.6) / 10).toFixed(1) }}×{{ ((lastResult.height * 2.6) / 10).toFixed(1) }}cm
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <input
+              ref="fileInputRef"
+              type="file"
+              accept="image/*"
+              style="display: none"
+              @change="onFileChange"
+            />
+          </div>
+
+          <!-- Right: Conversion Controls -->
+          <div class="controls-column">
+            <!-- Output Size & Framing -->
+            <div class="ctrl-box">
+              <div class="ctrl-title">
+                <span>输出尺寸与构图（上限 104×104）</span>
+                <button
+                  v-if="loadedImage"
+                  class="link-btn"
+                  @click="fitAspectToMax(104)"
+                >
+                  按原图比例铺满
+                </button>
+              </div>
+              <div class="size-preset-row">
+                <button
+                  v-for="n in sizePresets"
+                  :key="n"
+                  class="mini-chip mono"
+                  :class="{ active: opts.targetWidth === n && opts.targetHeight === n }"
+                  @click="setSquarePreset(n)"
+                >
+                  {{ n }}×{{ n }}
+                </button>
+              </div>
+              <div class="dim-row">
+                <input
+                  v-model.number="opts.targetWidth"
+                  type="number"
+                  min="4"
+                  max="104"
+                  class="studio-input mono dim-input"
+                />
+                <span>×</span>
+                <input
+                  v-model.number="opts.targetHeight"
+                  type="number"
+                  min="4"
+                  max="104"
+                  class="studio-input mono dim-input"
+                />
+                <div class="pill-toggle" style="margin-left: auto">
+                  <button
+                    :class="{ active: opts.fitMode === 'cover' }"
+                    @click="opts.fitMode = 'cover'"
+                  >
+                    居中裁剪
+                  </button>
+                  <button
+                    :class="{ active: opts.fitMode === 'contain' }"
+                    @click="opts.fitMode = 'contain'"
+                  >
+                    完整留白
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Palette Lock & CIELAB Algorithm -->
+            <div class="ctrl-box">
+              <div class="ctrl-title">CIELAB 色彩匹配与色库锁定</div>
+              <div class="row-between">
+                <div class="pill-toggle">
+                  <button
+                    :class="{ active: opts.paletteSeries === '221' }"
+                    @click="opts.paletteSeries = '221'"
+                  >
+                    标准 221色
+                  </button>
+                  <button
+                    :class="{ active: opts.paletteSeries === '291' }"
+                    @click="opts.paletteSeries = '291'"
+                  >
+                    全量 291色
+                  </button>
+                </div>
+                <div class="pill-toggle">
+                  <button
+                    :class="{ active: opts.deltaEMetric === 'ciede2000' }"
+                    @click="opts.deltaEMetric = 'ciede2000'"
+                  >
+                    ΔE 2000
+                  </button>
+                  <button
+                    :class="{ active: opts.deltaEMetric === 'cie76' }"
+                    @click="opts.deltaEMetric = 'cie76'"
+                  >
+                    CIE76
+                  </button>
+                </div>
+              </div>
+
+              <label class="ctrl-check">
+                <input type="checkbox" v-model="opts.excludeSpecialEffects" />
+                <span>排除特殊效果色（仅从纯色豆中匹配，避免误选珠光/夜光/果冻豆）</span>
+              </label>
+            </div>
+
+            <!-- Color Limit & Dithering -->
+            <div class="ctrl-box">
+              <div class="ctrl-title">色数精简 (K-Means++ 聚类) 与抖动</div>
+              <label class="ctrl-check">
+                <input type="checkbox" v-model="opts.useColorLimit" />
+                <span>启用最大用色数精简</span>
+                <strong v-if="opts.useColorLimit" class="mono accent-val">{{ opts.maxColors }} 色</strong>
+              </label>
+              <input
+                v-if="opts.useColorLimit"
+                type="range"
+                min="4"
+                max="64"
+                step="1"
+                v-model.number="opts.maxColors"
+                class="full-range"
+              />
+              <label class="ctrl-check" style="margin-top: 4px">
+                <input type="checkbox" v-model="opts.dithering" />
+                <span>Floyd-Steinberg 误差扩散抖动（增强人像肤色与光影过渡）</span>
+              </label>
+              <div v-if="opts.dithering" class="slider-row">
+                <span>抖动强度</span>
+                <input type="range" min="10" max="100" v-model.number="opts.ditherStrength" />
+                <span class="mono val">{{ opts.ditherStrength }}%</span>
+              </div>
+            </div>
+
+            <!-- Background Removal -->
+            <div class="ctrl-box">
+              <div class="ctrl-title">智能去背景（Alpha透明 + 纯色背景吸管）</div>
+              <label class="ctrl-check">
+                <input type="checkbox" v-model="opts.removeBg" />
+                <span>去除纯色背景</span>
+                <span class="bg-swatch" :style="{ backgroundColor: bgHex }" />
+                <span class="mono" style="font-size: 11px">{{ bgHex }}</span>
+                <button
+                  class="mini-chip"
+                  :class="{ active: isPickingBg }"
+                  style="margin-left: auto"
+                  :disabled="!sourceUrl"
+                  @click.prevent="isPickingBg = !isPickingBg"
+                >
+                  <AppIcon name="eyedropper" :size="11" /> 点原图吸色
+                </button>
+              </label>
+
+              <template v-if="opts.removeBg">
+                <div class="slider-row">
+                  <span>RGB 容差阈值</span>
+                  <input type="range" min="0" max="160" v-model.number="opts.bgTolerance" />
+                  <span class="mono val">{{ opts.bgTolerance }}</span>
+                </div>
+                <label class="ctrl-check">
+                  <input type="checkbox" v-model="opts.bgEdgeOnly" />
+                  <span>仅从边缘连通区域去除（防止误删图案内部同色）</span>
+                </label>
+              </template>
+            </div>
+
+            <!-- Image Preprocessing & Sharpen -->
+            <div class="ctrl-box">
+              <div class="ctrl-title">
+                <span>清晰度锐化与图像预处理</span>
+                <button class="link-btn" @click="resetColorAdjust">重置</button>
+              </div>
+              <div class="slider-row">
+                <span>细节锐化</span>
+                <input type="range" min="0" max="100" v-model.number="opts.sharpen" />
+                <span class="mono val">{{ opts.sharpen }}</span>
+              </div>
+              <div class="slider-row">
+                <span>亮度</span>
+                <input type="range" min="-80" max="80" v-model.number="opts.brightness" />
+                <span class="mono val">{{ opts.brightness }}</span>
+              </div>
+              <div class="slider-row">
+                <span>对比度</span>
+                <input type="range" min="-80" max="80" v-model.number="opts.contrast" />
+                <span class="mono val">{{ opts.contrast }}</span>
+              </div>
+              <div class="slider-row">
+                <span>饱和度</span>
+                <input type="range" min="-100" max="100" v-model.number="opts.saturation" />
+                <span class="mono val">{{ opts.saturation }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <span class="footer-tip">提示：可直接下载不分板整图 PNG，或导入画布继续精修/清理杂点。</span>
+        <button class="studio-btn" @click="emit('close')">取消</button>
+        <button
+          class="studio-btn sage"
+          :disabled="!lastResult || isExportingDirect"
+          @click="handleDirectExportPng"
+        >
+          <AppIcon name="download" :size="14" /> 直接导出整图 PNG
+        </button>
+        <button
+          class="studio-btn primary"
+          :disabled="!lastResult"
+          @click="handleApplyToCanvas"
+        >
+          导入到工作台画布
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.converter-modal {
+  width: 1040px;
+}
+
+.quick-hd-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border-subtle));
+}
+
+.quick-label {
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.quick-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.quick-name-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.quick-name-input {
+  width: 150px;
+  height: 26px;
+  font-weight: 600;
+}
+
+.quick-tip {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.quick-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.converter-layout {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.drop-zone {
+  min-height: 410px;
+  border-radius: 16px;
+  border: 2px dashed var(--border-strong);
+  background: var(--bg-card-soft);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.drop-zone:hover,
+.drop-zone.over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.drop-icon {
+  width: 60px;
+  height: 60px;
+  border-radius: 18px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+
+.drop-zone h4 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.drop-zone p {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.dual-preview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.preview-card {
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card-soft);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.preview-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.source-stage,
+.result-stage {
+  height: 310px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  background: var(--bg-canvas-stage);
+  overflow: hidden;
+}
+
+.source-stage {
+  cursor: crosshair;
+}
+
+.source-stage.picking {
+  box-shadow: inset 0 0 0 2.5px var(--accent);
+}
+
+.source-stage img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.result-canvas {
+  max-width: 100%;
+  max-height: 100%;
+  image-rendering: pixelated;
+  border-radius: 6px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.12);
+}
+
+.preview-foot {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.speed-tag {
+  font-size: 10px;
+  color: var(--sage);
+}
+
+.controls-column {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ctrl-box {
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ctrl-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.size-preset-row {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.mini-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 11px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+}
+
+.mini-chip:hover {
+  border-color: var(--border-strong);
+}
+
+.mini-chip.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.dim-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dim-input {
+  width: 62px;
+  height: 28px;
+  font-weight: 700;
+}
+
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ctrl-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.ctrl-check input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+.accent-val {
+  margin-left: auto;
+  color: var(--accent);
+}
+
+.full-range {
+  width: 100%;
+}
+
+.bg-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+}
+
+.slider-row {
+  display: grid;
+  grid-template-columns: 74px 1fr 38px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.slider-row .val {
+  text-align: right;
+  font-size: 11px;
+}
+
+.link-btn {
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.footer-tip {
+  margin-right: auto;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+@media (max-width: 920px) {
+  .converter-layout {
+    grid-template-columns: 1fr;
+  }
+  .source-stage,
+  .result-stage {
+    height: 200px;
+  }
+}
+
+@media (max-width: 600px) {
+  .dual-preview {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .source-stage,
+  .result-stage {
+    height: 155px;
+    padding: 5px;
+  }
+
+  .preview-card-head {
+    padding: 6px 7px;
+    font-size: 10.5px;
+  }
+
+  .preview-foot {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 5px 7px;
+    font-size: 10px;
+  }
+
+  .drop-zone {
+    min-height: 240px;
+    padding: 18px;
+  }
+
+  .footer-tip {
+    display: none;
+  }
+}
+</style>

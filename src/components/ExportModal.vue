@@ -1,0 +1,529 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import type { RenderStyle, TileSpec } from '../types/bead'
+import { useStudioStore } from '../composables/useStudioStore'
+import {
+  computeTileSpecs,
+  exportAllTilesAsZip,
+  exportFullBlueprintPng,
+  exportPurePixelPng,
+  exportSingleTilePng,
+  type BlueprintExportConfig
+} from '../utils/blueprintExporter'
+import AppIcon from './AppIcon.vue'
+
+const emit = defineEmits<{
+  (e: 'close'): void
+}>()
+
+const store = useStudioStore()
+
+const exportRenderStyle = ref<RenderStyle>(store.viewOptions.renderStyle)
+const exportShowCodes = ref<boolean>(true)
+const exportShowSplitLines = ref<boolean>(false)
+const tileBoardSize = ref<29 | 52>(
+  store.width.value === 58 || store.height.value === 58 ? 29 : 52
+)
+const purePixelScale = ref<number>(12)
+const isBusy = ref(false)
+
+const tileSpecs = computed<TileSpec[]>(() =>
+  computeTileSpecs(store.width.value, store.height.value, tileBoardSize.value, store.title.value)
+)
+
+const isMultiBoard = computed(() => tileSpecs.value.length > 1)
+
+function buildConfig(): BlueprintExportConfig {
+  return {
+    title: store.title.value,
+    width: store.width.value,
+    height: store.height.value,
+    grid: store.grid.value,
+    paletteSeries: store.paletteSeries.value,
+    renderStyle: exportRenderStyle.value,
+    showCodes: exportShowCodes.value,
+    pegboardSize: tileBoardSize.value,
+    showPegboardLines: exportShowSplitLines.value
+  }
+}
+
+async function handleFullExport() {
+  isBusy.value = true
+  try {
+    await exportFullBlueprintPng(buildConfig())
+    store.showToast('超清完整拼豆制作图纸已导出（不分板整图 PNG）', 'success')
+  } catch (err) {
+    store.showToast(err instanceof Error ? err.message : '整图导出失败', 'warning')
+  } finally {
+    isBusy.value = false
+  }
+}
+
+async function handleTileSingleExport(tile: TileSpec) {
+  isBusy.value = true
+  try {
+    await exportSingleTilePng(buildConfig(), tile)
+    store.showToast(`已导出分块图纸：${tile.filename}`, 'success')
+  } catch (err) {
+    store.showToast(err instanceof Error ? err.message : '分块导出失败', 'warning')
+  } finally {
+    isBusy.value = false
+  }
+}
+
+async function handleTileZipExport(includeMerged = false) {
+  isBusy.value = true
+  try {
+    await exportAllTilesAsZip(buildConfig(), tileSpecs.value, includeMerged)
+    store.showToast(
+      includeMerged
+        ? `已打包下载全套图纸（1张完整合图 + ${tileSpecs.value.length}张分板图 .zip）`
+        : `已打包下载 ${tileSpecs.value.length} 张分板图纸 (.zip)`,
+      'success'
+    )
+  } catch (err) {
+    store.showToast(err instanceof Error ? err.message : '分块打包失败', 'warning')
+  } finally {
+    isBusy.value = false
+  }
+}
+
+async function handlePurePixelExport() {
+  isBusy.value = true
+  try {
+    await exportPurePixelPng(
+      store.title.value,
+      store.width.value,
+      store.height.value,
+      store.grid.value,
+      purePixelScale.value
+    )
+    store.showToast('纯像素透明底原图已导出 (PNG)', 'success')
+  } catch (err) {
+    store.showToast(err instanceof Error ? err.message : '像素图导出失败', 'warning')
+  } finally {
+    isBusy.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="modal-overlay" @click.self="emit('close')">
+    <div class="modal-panel export-modal">
+      <div class="modal-header">
+        <h3 class="modal-title">
+          <AppIcon name="download" :size="18" /> 超清图纸排版与分块导出中心
+        </h3>
+        <button class="studio-btn icon-only" @click="emit('close')">
+          <AppIcon name="close" :size="16" />
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Blueprint Title Rename Field -->
+        <div class="title-edit-bar">
+          <label class="title-edit-label" for="export-blueprint-title">图纸命名</label>
+          <input
+            id="export-blueprint-title"
+            v-model="store.title.value"
+            class="studio-input title-edit-input"
+            type="text"
+            maxlength="40"
+            placeholder="输入图纸名称（同步显示在图纸标题栏与下载文件名中）"
+          />
+        </div>
+
+        <!-- Common Export Styling Bar -->
+        <div class="options-bar">
+          <div class="opt-item">
+            <span class="opt-label">渲染质感</span>
+            <div class="pill-toggle">
+              <button
+                :class="{ active: exportRenderStyle === 'flat' }"
+                @click="exportRenderStyle = 'flat'"
+              >
+                纯色扁平
+              </button>
+              <button
+                :class="{ active: exportRenderStyle === 'bead' }"
+                @click="exportRenderStyle = 'bead'"
+              >
+                真实烫豆
+              </button>
+            </div>
+          </div>
+
+          <label class="opt-check">
+            <input type="checkbox" v-model="exportShowCodes" />
+            <span>格内锐利色号文字</span>
+          </label>
+
+          <div class="opt-item">
+            <span class="opt-label">物理拼板规格</span>
+            <div class="pill-toggle">
+              <button
+                :class="{ active: tileBoardSize === 52 }"
+                @click="tileBoardSize = 52"
+              >
+                52×52 大板
+              </button>
+              <button
+                :class="{ active: tileBoardSize === 29 }"
+                @click="tileBoardSize = 29"
+              >
+                29×29 小板
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 1: Full Ultra-HD Blueprint (Unsplit) -->
+        <div class="export-card featured">
+          <div class="export-card-head">
+            <div>
+              <h4>
+                1. 整图直出（不分板 · 单张超清图纸 PNG）
+                <span class="tile-badge active">推荐直接下载</span>
+              </h4>
+              <p>
+                直接生成单张完整超清图纸（不拆分拼板，104×104 放大后每个格子色号依然锐利），包含标题栏、Mard
+                {{ store.paletteSeries.value }}色标识、四向坐标标尺、10格基准线及底部全套色号耗材图例表。
+              </p>
+              <label class="opt-check" style="margin-top: 8px">
+                <input type="checkbox" v-model="exportShowSplitLines" />
+                <span>在整图上额外显示拼板分界红虚线（不勾则为纯净不分板整图）</span>
+              </label>
+            </div>
+            <button
+              class="studio-btn primary"
+              :disabled="isBusy"
+              @click="handleFullExport"
+            >
+              <AppIcon name="download" :size="15" /> 直接导出整图 PNG
+            </button>
+          </div>
+        </div>
+
+        <!-- Card 2: Multi-Board Tiled Export -->
+        <div class="export-card">
+          <div class="export-card-head">
+            <div>
+              <h4>
+                2. 超大图纸物理拼板分块导出
+                <span class="tile-badge" :class="{ active: isMultiBoard }">
+                  {{ isMultiBoard ? `已切分为 ${tileSpecs.length} 块拼板` : '当前尺寸单板即可容纳' }}
+                </span>
+              </h4>
+              <p>
+                按 {{ tileBoardSize }}×{{ tileBoardSize }} 物理拼板自动编号（A1/A2/B1/B2），
+                <strong>相邻分块自动共享并完整标注边界参考列/行</strong>（如 104×104 切分为列 1–52 与列 52–104，第 52 列双图均保留色号），方便在 iPad 上逐板精准拼接。
+              </p>
+            </div>
+            <div v-if="isMultiBoard" class="tile-zip-actions">
+              <button
+                class="studio-btn sage"
+                :disabled="isBusy"
+                @click="handleTileZipExport(false)"
+              >
+                <AppIcon name="download" :size="14" /> 仅打包分板 (.zip)
+              </button>
+              <button
+                class="studio-btn primary"
+                :disabled="isBusy"
+                @click="handleTileZipExport(true)"
+              >
+                <AppIcon name="download" :size="14" /> 打包合图+全部分板
+              </button>
+            </div>
+          </div>
+
+          <div class="tile-grid">
+            <div v-for="tile in tileSpecs" :key="tile.id" class="tile-item">
+              <div class="tile-info">
+                <span class="tile-id mono">{{ tile.id }}</span>
+                <div>
+                  <div class="tile-name">{{ tile.label }}</div>
+                  <div class="tile-file mono">{{ tile.filename }}</div>
+                  <div
+                    v-if="tile.overlapCol !== undefined || tile.overlapRow !== undefined"
+                    class="tile-seam"
+                  >
+                    接缝参考：
+                    <span v-if="tile.overlapCol !== undefined">含第 {{ tile.overlapCol + 1 }} 列</span>
+                    <span v-if="tile.overlapCol !== undefined && tile.overlapRow !== undefined"> / </span>
+                    <span v-if="tile.overlapRow !== undefined">含第 {{ tile.overlapRow + 1 }} 行</span>
+                  </div>
+                </div>
+              </div>
+              <button
+                class="studio-btn small"
+                :disabled="isBusy"
+                @click="handleTileSingleExport(tile)"
+              >
+                <AppIcon name="download" :size="13" /> 单独下载
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 3: Pure Pixel PNG -->
+        <div class="export-card">
+          <div class="export-card-head">
+            <div>
+              <h4>3. 纯像素原图 (透明底 PNG)</h4>
+              <p>无网格线与文字，空位保留 Alpha 透明通道，适合分享展示或二次像素编辑。</p>
+            </div>
+            <div class="pixel-actions">
+              <select v-model.number="purePixelScale" class="studio-input mono">
+                <option :value="1">1× ({{ store.width.value }}×{{ store.height.value }}px)</option>
+                <option :value="8">8× ({{ store.width.value * 8 }}×{{ store.height.value * 8 }}px)</option>
+                <option :value="12">12× ({{ store.width.value * 12 }}×{{ store.height.value * 12 }}px)</option>
+                <option :value="20">20× ({{ store.width.value * 20 }}×{{ store.height.value * 20 }}px)</option>
+              </select>
+              <button
+                class="studio-btn"
+                :disabled="isBusy"
+                @click="handlePurePixelExport"
+              >
+                <AppIcon name="download" :size="14" /> 导出像素图
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <span class="footer-note">
+          当前图纸：{{ store.width.value }}×{{ store.height.value }} · {{ store.totalBeads.value }} 颗豆 · {{ store.uniqueColorCount.value }} 色
+        </span>
+        <button class="studio-btn" @click="emit('close')">关闭</button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.export-modal {
+  width: 720px;
+}
+
+.title-edit-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--bg-card-soft);
+  border: 1.5px solid var(--border-subtle);
+  margin-bottom: 12px;
+}
+
+.title-edit-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.title-edit-input {
+  flex: 1;
+  font-weight: 600;
+}
+
+.options-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-card-soft);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 14px;
+}
+
+.opt-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.opt-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.opt-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.opt-check input {
+  accent-color: var(--accent);
+}
+
+.export-card {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card-soft);
+  margin-bottom: 12px;
+}
+
+.export-card:last-child {
+  margin-bottom: 0;
+}
+
+.export-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.export-card h4 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.export-card p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.tile-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.tile-badge.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.tile-zip-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tile-grid {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.tile-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.tile-info {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.tile-id {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.tile-name {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.tile-file {
+  font-size: 10px;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+
+.tile-seam {
+  font-size: 10.5px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.pixel-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.footer-note {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.studio-btn.small {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+@media (max-width: 680px) {
+  .export-card-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .tile-zip-actions {
+    flex-direction: row;
+  }
+
+  .tile-zip-actions button {
+    flex: 1;
+  }
+
+  .tile-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .pixel-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .footer-note {
+    width: 100%;
+    margin-bottom: 4px;
+  }
+}
+</style>

@@ -1,0 +1,817 @@
+import type { BeadColor, PaletteSeries, RenderStyle, TileSpec } from '../types/bead'
+import { compareBeadCodes, getBeadByCode } from '../data/beadPalette'
+import { buildZipBlob, type ZipFileEntry } from './zipBuilder'
+
+export interface BlueprintExportConfig {
+  title: string
+  width: number
+  height: number
+  grid: ReadonlyArray<string | null>
+  paletteSeries: PaletteSeries
+  renderStyle: RenderStyle
+  showCodes: boolean
+  pegboardSize: 29 | 52
+  showPegboardLines?: boolean
+}
+
+/**
+ * Renders a single realistic melted Perler bead cell (rounded body + specular highlight + melted center hole).
+ */
+export function drawMeltedBeadCell(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  bead: BeadColor
+): void {
+  const pad = Math.max(0.5, size * 0.04)
+  const bx = x + pad
+  const by = y + pad
+  const bs = size - pad * 2
+  const radius = Math.min(bs * 0.34, bs * 0.5)
+
+  // Soft bead base shape
+  ctx.beginPath()
+  ctx.moveTo(bx + radius, by)
+  ctx.lineTo(bx + bs - radius, by)
+  ctx.quadraticCurveTo(bx + bs, by, bx + bs, by + radius)
+  ctx.lineTo(bx + bs, by + bs - radius)
+  ctx.quadraticCurveTo(bx + bs, by + bs, bx + bs - radius, by + bs)
+  ctx.lineTo(bx + radius, by + bs)
+  ctx.quadraticCurveTo(bx, by + bs, bx, by + bs - radius)
+  ctx.lineTo(bx, by + radius)
+  ctx.quadraticCurveTo(bx, by, bx + radius, by)
+  ctx.closePath()
+  ctx.fillStyle = bead.hex
+  ctx.fill()
+
+  // Subtle bottom-right depth shading
+  const shadeGrad = ctx.createLinearGradient(bx, by, bx + bs, by + bs)
+  shadeGrad.addColorStop(0, 'rgba(255, 255, 255, 0.28)')
+  shadeGrad.addColorStop(0.45, 'rgba(255, 255, 255, 0)')
+  shadeGrad.addColorStop(1, 'rgba(0, 0, 0, 0.22)')
+  ctx.fillStyle = shadeGrad
+  ctx.fill()
+
+  // Melted center hole (only prominent enough when cell >= 9px)
+  if (size >= 9) {
+    const cx = x + size * 0.5
+    const cy = y + size * 0.5
+    const holeR = Math.max(1.2, bs * 0.17)
+
+    ctx.beginPath()
+    ctx.arc(cx, cy, holeR, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(28, 22, 18, 0.24)'
+    ctx.fill()
+
+    // Inner bright rim on bottom-right of hole
+    ctx.beginPath()
+    ctx.arc(cx, cy, holeR, 0.15 * Math.PI, 0.9 * Math.PI)
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)'
+    ctx.lineWidth = Math.max(0.7, size * 0.03)
+    ctx.stroke()
+  }
+
+  // Top-left glossy specular highlight
+  if (size >= 12) {
+    ctx.beginPath()
+    ctx.ellipse(
+      bx + bs * 0.28,
+      by + bs * 0.24,
+      bs * 0.15,
+      bs * 0.08,
+      -Math.PI / 4,
+      0,
+      Math.PI * 2
+    )
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.36)'
+    ctx.fill()
+  }
+}
+
+export function sanitizeFilename(name: string): string {
+  const cleaned = name
+    .trim()
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/\s+/g, '_')
+  return cleaned || 'perler_blueprint'
+}
+
+/**
+ * Computes physical pegboard tile definitions with mandatory 1-row / 1-column
+ * shared boundary overlap (e.g. 104x104 @ 52 => col 1-52 & col 52-104, row 1-52 & row 52-104).
+ */
+export function computeTileSpecs(
+  width: number,
+  height: number,
+  pegboardSize: 29 | 52,
+  title: string
+): TileSpec[] {
+  const colRanges: Array<{ start: number; end: number; overlapCol?: number }> = []
+  let c = 0
+  while (c < width) {
+    const isFirst = colRanges.length === 0
+    const start = isFirst ? 0 : c - 1 // Share previous tile's last column as reference seam!
+    const end = Math.min(width - 1, c + pegboardSize - 1)
+    colRanges.push({
+      start,
+      end,
+      overlapCol: isFirst ? undefined : start
+    })
+    c += pegboardSize
+  }
+
+  const rowRanges: Array<{ start: number; end: number; overlapRow?: number }> = []
+  let r = 0
+  while (r < height) {
+    const isFirst = rowRanges.length === 0
+    const start = isFirst ? 0 : r - 1 // Share previous tile's last row as reference seam!
+    const end = Math.min(height - 1, r + pegboardSize - 1)
+    rowRanges.push({
+      start,
+      end,
+      overlapRow: isFirst ? undefined : start
+    })
+    r += pegboardSize
+  }
+
+  const posNames2x2: Record<string, string> = {
+    A1: '左上',
+    A2: '右上',
+    B1: '左下',
+    B2: '右下'
+  }
+
+  const safeTitle = sanitizeFilename(title)
+  const specs: TileSpec[] = []
+
+  for (let ri = 0; ri < rowRanges.length; ri++) {
+    const rowLetter = String.fromCharCode(65 + ri)
+    for (let ci = 0; ci < colRanges.length; ci++) {
+      const id = `${rowLetter}${ci + 1}`
+      const colRange = colRanges[ci]
+      const rowRange = rowRanges[ri]
+      const posPrefix =
+        rowRanges.length === 2 && colRanges.length === 2 && posNames2x2[id]
+          ? `${posNames2x2[id]} `
+          : ''
+      const col1 = colRange.start + 1
+      const col2 = colRange.end + 1
+      const row1 = rowRange.start + 1
+      const row2 = rowRange.end + 1
+
+      specs.push({
+        id,
+        label: `${posPrefix}${id} (列 ${col1}-${col2}, 行 ${row1}-${row2})`,
+        colStart: colRange.start,
+        colEnd: colRange.end,
+        rowStart: rowRange.start,
+        rowEnd: rowRange.end,
+        overlapCol: colRange.overlapCol,
+        overlapRow: rowRange.overlapRow,
+        filename: `${safeTitle}_${id}_col${col1}-${col2}_row${row1}-${row2}.png`
+      })
+    }
+  }
+
+  return specs
+}
+
+interface SubRegionRenderParams {
+  title: string
+  subtitle: string
+  fullWidth: number
+  fullHeight: number
+  grid: ReadonlyArray<string | null>
+  paletteSeries: PaletteSeries
+  renderStyle: RenderStyle
+  showCodes: boolean
+  pegboardSize: 29 | 52
+  showPegboardLines: boolean
+  colStart: number
+  colEnd: number
+  rowStart: number
+  rowEnd: number
+  overlapCol?: number
+  overlapRow?: number
+  isTile: boolean
+}
+
+function collectRegionBom(
+  grid: ReadonlyArray<string | null>,
+  fullWidth: number,
+  colStart: number,
+  colEnd: number,
+  rowStart: number,
+  rowEnd: number
+): { items: Array<{ color: BeadColor; count: number }>; totalBeads: number } {
+  const counts = new Map<string, number>()
+  let totalBeads = 0
+
+  for (let y = rowStart; y <= rowEnd; y++) {
+    for (let x = colStart; x <= colEnd; x++) {
+      const code = grid[y * fullWidth + x]
+      if (!code) continue
+      counts.set(code, (counts.get(code) ?? 0) + 1)
+      totalBeads++
+    }
+  }
+
+  const items: Array<{ color: BeadColor; count: number }> = []
+  for (const [code, count] of counts.entries()) {
+    const color = getBeadByCode(code)
+    if (color) {
+      items.push({ color, count })
+    }
+  }
+  items.sort((a, b) => b.count - a.count || compareBeadCodes(a.color.code, b.color.code))
+  return { items, totalBeads }
+}
+
+function isMobileMemoryConstrained(): boolean {
+  if (typeof navigator === 'undefined') return false
+  return /iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent)
+}
+
+/**
+ * Core high-DPI offscreen blueprint renderer shared by Full Export and Tiled Export.
+ */
+function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement {
+  const cols = params.colEnd - params.colStart + 1
+  const rows = params.rowEnd - params.rowStart + 1
+  const maxDim = Math.max(cols, rows)
+
+  // Adaptive ultra-sharp cell size; safely capped on mobile browsers (e.g. iOS Safari 16.7MP canvas limit)
+  const isMobile = isMobileMemoryConstrained()
+  const cellSize = isMobile
+    ? maxDim <= 40
+      ? 36
+      : maxDim <= 60
+      ? 30
+      : 24
+    : maxDim <= 40
+    ? 48
+    : maxDim <= 60
+    ? 42
+    : 36
+  const marginX = 56
+  const headerHeight = 134
+  const rulerSize = 38
+  const gridPixelW = cols * cellSize
+  const gridPixelH = rows * cellSize
+
+  const { items: bomItems, totalBeads } = collectRegionBom(
+    params.grid,
+    params.fullWidth,
+    params.colStart,
+    params.colEnd,
+    params.rowStart,
+    params.rowEnd
+  )
+
+  // Compute BOM legend layout at bottom
+  const canvasW = Math.max(1080, marginX * 2 + rulerSize * 2 + gridPixelW)
+  const contentW = canvasW - marginX * 2
+  const legendCardMinW = 205
+  const legendCols = Math.max(3, Math.floor(contentW / legendCardMinW))
+  const legendGap = 10
+  const legendCardW = (contentW - legendGap * (legendCols - 1)) / legendCols
+  const legendRowH = 44
+  const legendRows = Math.max(1, Math.ceil(bomItems.length / legendCols))
+  const legendHeaderH = 48
+  const legendSectionH =
+    bomItems.length > 0 ? legendHeaderH + legendRows * (legendRowH + legendGap) + 28 : 80
+  const footerH = 44
+
+  const gridTop = headerHeight + 24 + rulerSize
+  const gridLeft = Math.round((canvasW - gridPixelW) / 2)
+  const canvasH = gridTop + gridPixelH + rulerSize + 36 + legendSectionH + footerH
+
+  const canvas = document.createElement('canvas')
+  canvas.width = canvasW
+  canvas.height = canvasH
+  const ctx = canvas.getContext('2d')
+  if (!ctx) {
+    throw new Error('Failed to create offscreen canvas context for blueprint export.')
+  }
+
+  // 1. Warm paper studio backdrop
+  ctx.fillStyle = '#FAF6F0'
+  ctx.fillRect(0, 0, canvasW, canvasH)
+
+  // Subtle decorative outer studio border
+  ctx.strokeStyle = '#E3D7C8'
+  ctx.lineWidth = 2
+  ctx.strokeRect(18, 18, canvasW - 36, canvasH - 36)
+
+  // 2. Title Header Card
+  ctx.fillStyle = '#FFFDF9'
+  ctx.fillRect(marginX, 34, contentW, headerHeight - 16)
+  ctx.strokeStyle = '#E5DACB'
+  ctx.lineWidth = 1.5
+  ctx.strokeRect(marginX, 34, contentW, headerHeight - 16)
+
+  // Warm accent left ribbon
+  ctx.fillStyle = '#D97757'
+  ctx.fillRect(marginX, 34, 8, headerHeight - 16)
+
+  // Title & Metadata
+  ctx.fillStyle = '#2E251F'
+  ctx.font = '700 30px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif'
+  ctx.textBaseline = 'top'
+  ctx.textAlign = 'left'
+  ctx.fillText(params.title, marginX + 28, 52)
+
+  ctx.fillStyle = '#6D5E53'
+  ctx.font = '500 16px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif'
+  ctx.fillText(params.subtitle, marginX + 28, 94)
+
+  // Right-side pill badges (Palette + Size + Bead stats)
+  const miniW = ((cols * 2.6) / 10).toFixed(1)
+  const miniH = ((rows * 2.6) / 10).toFixed(1)
+  const stdW = ((cols * 5.0) / 10).toFixed(1)
+  const stdH = ((rows * 5.0) / 10).toFixed(1)
+  const statLine1 = `Mard ${params.paletteSeries}色标准库  ·  画布 ${params.fullWidth}×${params.fullHeight}  ·  本图 ${totalBeads} 颗 / ${bomItems.length} 色`
+  const statLine2 = `成品参考尺寸：2.6mm迷你豆 ${miniW}×${miniH}cm  |  5mm标准豆 ${stdW}×${stdH}cm`
+
+  ctx.textAlign = 'right'
+  ctx.fillStyle = '#4A3F37'
+  ctx.font = '600 16px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif'
+  ctx.fillText(statLine1, marginX + contentW - 24, 58)
+
+  ctx.fillStyle = '#7E7065'
+  ctx.font = '400 14px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif'
+  ctx.fillText(statLine2, marginX + contentW - 24, 92)
+
+  // 3. Grid Container Background
+  ctx.fillStyle = '#FFFFFF'
+  ctx.fillRect(gridLeft, gridTop, gridPixelW, gridPixelH)
+
+  // 4. Rulers (Top, Bottom, Left, Right) with global 1-based coordinates
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  const rulerFontSize = Math.min(14, Math.max(11, Math.floor(cellSize * 0.34)))
+
+  for (let lc = 0; lc < cols; lc++) {
+    const globalCol = params.colStart + lc
+    const colLabel = String(globalCol + 1)
+    const cx = gridLeft + lc * cellSize
+    const isOverlap = params.overlapCol !== undefined && globalCol === params.overlapCol
+    const isMajor = (globalCol + 1) % 10 === 0
+    const isFive = (globalCol + 1) % 5 === 0
+
+    // Top ruler cell
+    ctx.fillStyle = isOverlap ? '#FDE7DC' : isMajor ? '#EFE6DA' : '#F6F1EA'
+    ctx.fillRect(cx, gridTop - rulerSize, cellSize, rulerSize)
+    // Bottom ruler cell
+    ctx.fillRect(cx, gridTop + gridPixelH, cellSize, rulerSize)
+
+    ctx.strokeStyle = '#DFD5C7'
+    ctx.lineWidth = 0.8
+    ctx.strokeRect(cx, gridTop - rulerSize, cellSize, rulerSize)
+    ctx.strokeRect(cx, gridTop + gridPixelH, cellSize, rulerSize)
+
+    ctx.fillStyle = isOverlap ? '#C84B28' : isMajor ? '#2B221C' : isFive ? '#5C4F45' : '#8A7E74'
+    ctx.font = `${isMajor || isOverlap ? '700' : '500'} ${rulerFontSize}px "JetBrains Mono", "Consolas", monospace`
+    ctx.fillText(colLabel, cx + cellSize / 2, gridTop - rulerSize / 2)
+    ctx.fillText(colLabel, cx + cellSize / 2, gridTop + gridPixelH + rulerSize / 2)
+  }
+
+  for (let lr = 0; lr < rows; lr++) {
+    const globalRow = params.rowStart + lr
+    const rowLabel = String(globalRow + 1)
+    const cy = gridTop + lr * cellSize
+    const isOverlap = params.overlapRow !== undefined && globalRow === params.overlapRow
+    const isMajor = (globalRow + 1) % 10 === 0
+    const isFive = (globalRow + 1) % 5 === 0
+
+    ctx.fillStyle = isOverlap ? '#FDE7DC' : isMajor ? '#EFE6DA' : '#F6F1EA'
+    ctx.fillRect(gridLeft - rulerSize, cy, rulerSize, cellSize)
+    ctx.fillRect(gridLeft + gridPixelW, cy, rulerSize, cellSize)
+
+    ctx.strokeStyle = '#DFD5C7'
+    ctx.lineWidth = 0.8
+    ctx.strokeRect(gridLeft - rulerSize, cy, rulerSize, cellSize)
+    ctx.strokeRect(gridLeft + gridPixelW, cy, rulerSize, cellSize)
+
+    ctx.fillStyle = isOverlap ? '#C84B28' : isMajor ? '#2B221C' : isFive ? '#5C4F45' : '#8A7E74'
+    ctx.font = `${isMajor || isOverlap ? '700' : '500'} ${rulerFontSize}px "JetBrains Mono", "Consolas", monospace`
+    ctx.fillText(rowLabel, gridLeft - rulerSize / 2, cy + cellSize / 2)
+    ctx.fillText(rowLabel, gridLeft + gridPixelW + rulerSize / 2, cy + cellSize / 2)
+  }
+
+  // Ruler corner boxes
+  ctx.fillStyle = '#EAE0D2'
+  ctx.fillRect(gridLeft - rulerSize, gridTop - rulerSize, rulerSize, rulerSize)
+  ctx.fillRect(gridLeft + gridPixelW, gridTop - rulerSize, rulerSize, rulerSize)
+  ctx.fillRect(gridLeft - rulerSize, gridTop + gridPixelH, rulerSize, rulerSize)
+  ctx.fillRect(gridLeft + gridPixelW, gridTop + gridPixelH, rulerSize, rulerSize)
+
+  // 5. Render Bead Cells & Crisp Color Codes
+  const codeFontSize = Math.max(9, Math.floor(cellSize * 0.28))
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+
+  for (let lr = 0; lr < rows; lr++) {
+    const globalRow = params.rowStart + lr
+    const y = gridTop + lr * cellSize
+    for (let lc = 0; lc < cols; lc++) {
+      const globalCol = params.colStart + lc
+      const x = gridLeft + lc * cellSize
+      const code = params.grid[globalRow * params.fullWidth + globalCol]
+
+      if (!code) {
+        // Light empty peg dot
+        ctx.fillStyle = '#EFEBE5'
+        ctx.beginPath()
+        ctx.arc(x + cellSize / 2, y + cellSize / 2, Math.max(1.5, cellSize * 0.06), 0, Math.PI * 2)
+        ctx.fill()
+        continue
+      }
+
+      const bead = getBeadByCode(code)
+      if (!bead) continue
+
+      if (params.renderStyle === 'bead') {
+        drawMeltedBeadCell(ctx, x, y, cellSize, bead)
+      } else {
+        ctx.fillStyle = bead.hex
+        ctx.fillRect(x, y, cellSize, cellSize)
+      }
+
+      if (params.showCodes) {
+        const fontSize = code.length >= 4 ? Math.max(8, codeFontSize - 2) : codeFontSize
+        ctx.font = `700 ${fontSize}px "JetBrains Mono", "Consolas", "Segoe UI", sans-serif`
+        ctx.fillStyle = bead.textColor
+        ctx.fillText(code, x + cellSize / 2, y + cellSize / 2 + 0.5)
+      }
+    }
+  }
+
+  // 6. Grid Lines: 1-cell, 5-cell minor, 10-cell major, and pegboard red dashed split lines
+  // 1-cell fine lines
+  ctx.strokeStyle = 'rgba(72, 60, 50, 0.22)'
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  for (let lc = 0; lc <= cols; lc++) {
+    const x = gridLeft + lc * cellSize + 0.5
+    ctx.moveTo(x, gridTop)
+    ctx.lineTo(x, gridTop + gridPixelH)
+  }
+  for (let lr = 0; lr <= rows; lr++) {
+    const y = gridTop + lr * cellSize + 0.5
+    ctx.moveTo(gridLeft, y)
+    ctx.lineTo(gridLeft + gridPixelW, y)
+  }
+  ctx.stroke()
+
+  // 5-cell sub-major lines
+  ctx.strokeStyle = 'rgba(56, 45, 36, 0.45)'
+  ctx.lineWidth = 1.5
+  ctx.beginPath()
+  for (let lc = 0; lc <= cols; lc++) {
+    const globalBoundary = params.colStart + lc
+    if (globalBoundary > 0 && globalBoundary % 5 === 0 && globalBoundary % 10 !== 0) {
+      const x = gridLeft + lc * cellSize
+      ctx.moveTo(x, gridTop)
+      ctx.lineTo(x, gridTop + gridPixelH)
+    }
+  }
+  for (let lr = 0; lr <= rows; lr++) {
+    const globalBoundary = params.rowStart + lr
+    if (globalBoundary > 0 && globalBoundary % 5 === 0 && globalBoundary % 10 !== 0) {
+      const y = gridTop + lr * cellSize
+      ctx.moveTo(gridLeft, y)
+      ctx.lineTo(gridLeft + gridPixelW, y)
+    }
+  }
+  ctx.stroke()
+
+  // 10-cell major lines
+  ctx.strokeStyle = 'rgba(30, 22, 18, 0.82)'
+  ctx.lineWidth = 2.2
+  ctx.beginPath()
+  for (let lc = 0; lc <= cols; lc++) {
+    const globalBoundary = params.colStart + lc
+    if (globalBoundary > 0 && globalBoundary % 10 === 0) {
+      const x = gridLeft + lc * cellSize
+      ctx.moveTo(x, gridTop)
+      ctx.lineTo(x, gridTop + gridPixelH)
+    }
+  }
+  for (let lr = 0; lr <= rows; lr++) {
+    const globalBoundary = params.rowStart + lr
+    if (globalBoundary > 0 && globalBoundary % 10 === 0) {
+      const y = gridTop + lr * cellSize
+      ctx.moveTo(gridLeft, y)
+      ctx.lineTo(gridLeft + gridPixelW, y)
+    }
+  }
+  ctx.stroke()
+
+  // Pegboard split red dashed lines (optional; disabled for clean unsplit single-sheet export)
+  if (params.showPegboardLines) {
+    ctx.save()
+    ctx.strokeStyle = '#DC2626'
+    ctx.lineWidth = 3
+    ctx.setLineDash([10, 6])
+    ctx.beginPath()
+    for (let lc = 1; lc < cols; lc++) {
+      const globalBoundary = params.colStart + lc
+      if (globalBoundary % params.pegboardSize === 0) {
+        const x = gridLeft + lc * cellSize
+        ctx.moveTo(x, gridTop - rulerSize)
+        ctx.lineTo(x, gridTop + gridPixelH + rulerSize)
+      }
+    }
+    for (let lr = 1; lr < rows; lr++) {
+      const globalBoundary = params.rowStart + lr
+      if (globalBoundary % params.pegboardSize === 0) {
+        const y = gridTop + lr * cellSize
+        ctx.moveTo(gridLeft - rulerSize, y)
+        ctx.lineTo(gridLeft + gridPixelW + rulerSize, y)
+      }
+    }
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  // Outer bold frame around grid
+  ctx.strokeStyle = '#2B221C'
+  ctx.lineWidth = 2.5
+  ctx.strokeRect(gridLeft, gridTop, gridPixelW, gridPixelH)
+
+  // 7. Bottom BOM Legend Table
+  const legendTop = gridTop + gridPixelH + rulerSize + 32
+  ctx.fillStyle = '#FFFDF9'
+  ctx.fillRect(marginX, legendTop, contentW, legendSectionH)
+  ctx.strokeStyle = '#E5DACB'
+  ctx.lineWidth = 1.5
+  ctx.strokeRect(marginX, legendTop, contentW, legendSectionH)
+
+  ctx.fillStyle = '#2E251F'
+  ctx.font = '700 18px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif'
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(
+    params.isTile
+      ? `本分块色号清单（共 ${bomItems.length} 色 · ${totalBeads} 颗，含接缝参考行/列）`
+      : `全图耗材色号图例表（共 ${bomItems.length} 色 · 总计 ${totalBeads} 颗）`,
+    marginX + 20,
+    legendTop + 26
+  )
+
+  if (bomItems.length === 0) {
+    ctx.fillStyle = '#8A7E74'
+    ctx.font = '400 15px "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.fillText('当前图纸区域暂无拼豆像素。', marginX + 20, legendTop + 56)
+  } else {
+    const startY = legendTop + legendHeaderH + 4
+    for (let i = 0; i < bomItems.length; i++) {
+      const item = bomItems[i]
+      const colIdx = i % legendCols
+      const rowIdx = Math.floor(i / legendCols)
+      const cardX = marginX + 16 + colIdx * (legendCardW + legendGap)
+      const cardY = startY + rowIdx * (legendRowH + legendGap)
+      const w = legendCardW - (colIdx === legendCols - 1 ? 32 : 0)
+
+      // Card background
+      ctx.fillStyle = '#FAF6F0'
+      ctx.fillRect(cardX, cardY, Math.max(160, w), legendRowH)
+      ctx.strokeStyle = '#E4D9CA'
+      ctx.lineWidth = 1
+      ctx.strokeRect(cardX, cardY, Math.max(160, w), legendRowH)
+
+      // Color swatch box
+      const sw = 30
+      const sh = 30
+      const sx = cardX + 7
+      const sy = cardY + 7
+      ctx.fillStyle = item.color.hex
+      ctx.fillRect(sx, sy, sw, sh)
+      ctx.strokeStyle = 'rgba(0,0,0,0.2)'
+      ctx.strokeRect(sx, sy, sw, sh)
+
+      // Bead code inside swatch
+      ctx.fillStyle = item.color.textColor
+      ctx.font = '700 10px "JetBrains Mono", "Consolas", sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(item.color.code, sx + sw / 2, sy + sh / 2)
+
+      // Name + code + count
+      ctx.textAlign = 'left'
+      ctx.fillStyle = '#2B221C'
+      ctx.font = '700 13px "PingFang SC", "Microsoft YaHei", sans-serif'
+      ctx.fillText(`${item.color.code} ${item.color.name}`, sx + sw + 10, cardY + 15)
+
+      ctx.fillStyle = '#7D6F63'
+      ctx.font = '500 11px "JetBrains Mono", "Consolas", sans-serif'
+      ctx.fillText(
+        item.color.isSpecialEffect && item.color.effectType
+          ? `${item.color.hex} · ${item.color.effectType}`
+          : item.color.hex,
+        sx + sw + 10,
+        cardY + 32
+      )
+
+      // Count on right
+      const cardRight = cardX + Math.max(160, w) - 10
+      ctx.textAlign = 'right'
+      ctx.fillStyle = '#C85A34'
+      ctx.font = '700 14px "JetBrains Mono", "Consolas", sans-serif'
+      ctx.fillText(`×${item.count}`, cardRight, cardY + 22)
+    }
+  }
+
+  // Footer
+  ctx.fillStyle = '#9B8E82'
+  ctx.font = '400 12px "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(
+    `Generated by 拼豆像素图纸工作台 (Perler Bead BlueprintStudio Pro) · ${new Date().toLocaleDateString('zh-CN')}`,
+    canvasW / 2,
+    canvasH - 28
+  )
+
+  return canvas
+}
+
+export async function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob)
+      else reject(new Error('PNG 导出失败：浏览器无法编码当前离屏画布。'))
+    }, 'image/png')
+  })
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  setTimeout(() => URL.revokeObjectURL(url), 10000)
+}
+
+/**
+ * Exports full ultra-HD single-sheet blueprint PNG (unsplit).
+ */
+export async function exportFullBlueprintPng(config: BlueprintExportConfig): Promise<void> {
+  const showSplitLines = config.showPegboardLines ?? false
+  const canvas = renderBlueprintCanvas({
+    title: config.title,
+    subtitle: showSplitLines
+      ? '完整高清拼豆制作图纸 · 含双向坐标尺、10格基准线、拼板分界红线与色号耗材图例'
+      : '完整高清拼豆制作图纸（不分板整图）· 含双向坐标尺、10格基准线与色号耗材图例',
+    fullWidth: config.width,
+    fullHeight: config.height,
+    grid: config.grid,
+    paletteSeries: config.paletteSeries,
+    renderStyle: config.renderStyle,
+    showCodes: config.showCodes,
+    pegboardSize: config.pegboardSize,
+    showPegboardLines: showSplitLines,
+    colStart: 0,
+    colEnd: config.width - 1,
+    rowStart: 0,
+    rowEnd: config.height - 1,
+    isTile: false
+  })
+  const blob = await canvasToPngBlob(canvas)
+  const safeName = sanitizeFilename(config.title)
+  triggerBlobDownload(blob, `${safeName}_${config.width}x${config.height}_Mard${config.paletteSeries}.png`)
+}
+
+/**
+ * Renders a single tile canvas (also reusable for preview thumbnails in ExportModal).
+ */
+export function renderTileBlueprintCanvas(
+  config: BlueprintExportConfig,
+  tile: TileSpec
+): HTMLCanvasElement {
+  const overlapNotes: string[] = []
+  if (tile.overlapCol !== undefined) overlapNotes.push(`含接缝参考列 ${tile.overlapCol + 1}`)
+  if (tile.overlapRow !== undefined) overlapNotes.push(`含接缝参考行 ${tile.overlapRow + 1}`)
+  const seamText =
+    overlapNotes.length > 0
+      ? ` · 红虚线标出物理拼板接缝（${overlapNotes.join(' / ')}）`
+      : ' · 起始基准拼板'
+
+  return renderBlueprintCanvas({
+    title: `${config.title} · 分块 ${tile.id}`,
+    subtitle: `${tile.label}${seamText}`,
+    fullWidth: config.width,
+    fullHeight: config.height,
+    grid: config.grid,
+    paletteSeries: config.paletteSeries,
+    renderStyle: config.renderStyle,
+    showCodes: config.showCodes,
+    pegboardSize: config.pegboardSize,
+    showPegboardLines: true,
+    colStart: tile.colStart,
+    colEnd: tile.colEnd,
+    rowStart: tile.rowStart,
+    rowEnd: tile.rowEnd,
+    overlapCol: tile.overlapCol,
+    overlapRow: tile.overlapRow,
+    isTile: true
+  })
+}
+
+export async function exportSingleTilePng(
+  config: BlueprintExportConfig,
+  tile: TileSpec
+): Promise<void> {
+  const canvas = renderTileBlueprintCanvas(config, tile)
+  const blob = await canvasToPngBlob(canvas)
+  triggerBlobDownload(blob, tile.filename)
+}
+
+/**
+ * Packages all multi-board tiles into a single downloadable .zip archive.
+ * When includeFullMerged is true, also includes the full merged blueprint PNG inside the zip.
+ */
+export async function exportAllTilesAsZip(
+  config: BlueprintExportConfig,
+  tiles: readonly TileSpec[],
+  includeFullMerged = false
+): Promise<void> {
+  const entries: ZipFileEntry[] = []
+  const safeName = sanitizeFilename(config.title)
+
+  if (includeFullMerged) {
+    const fullCanvas = renderBlueprintCanvas({
+      title: config.title,
+      subtitle: '完整高清拼豆制作图纸（合图总览）· 含双向坐标尺、10格基准线与全套色号图例',
+      fullWidth: config.width,
+      fullHeight: config.height,
+      grid: config.grid,
+      paletteSeries: config.paletteSeries,
+      renderStyle: config.renderStyle,
+      showCodes: config.showCodes,
+      pegboardSize: config.pegboardSize,
+      showPegboardLines: config.showPegboardLines ?? false,
+      colStart: 0,
+      colEnd: config.width - 1,
+      rowStart: 0,
+      rowEnd: config.height - 1,
+      isTile: false
+    })
+    const fullBlob = await canvasToPngBlob(fullCanvas)
+    entries.push({
+      name: `${safeName}_00_完整合图_${config.width}x${config.height}.png`,
+      data: new Uint8Array(await fullBlob.arrayBuffer())
+    })
+  }
+
+  for (const tile of tiles) {
+    const canvas = renderTileBlueprintCanvas(config, tile)
+    const blob = await canvasToPngBlob(canvas)
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    entries.push({ name: tile.filename, data: bytes })
+  }
+  const zipBlob = buildZipBlob(entries)
+  const suffix = includeFullMerged
+    ? `全套图纸_含合图+${tiles.length}分板.zip`
+    : `分板图纸_${tiles.length}张.zip`
+  triggerBlobDownload(zipBlob, `${safeName}_${config.width}x${config.height}_${suffix}`)
+}
+
+/**
+ * Exports pure pixel art PNG (transparent background for empty cells).
+ */
+export async function exportPurePixelPng(
+  title: string,
+  width: number,
+  height: number,
+  grid: ReadonlyArray<string | null>,
+  pixelScale = 12
+): Promise<void> {
+  const scale = Math.max(1, Math.min(32, Math.round(pixelScale)))
+  const canvas = document.createElement('canvas')
+  canvas.width = width * scale
+  canvas.height = height * scale
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const code = grid[y * width + x]
+      if (!code) continue
+      const bead = getBeadByCode(code)
+      if (!bead) continue
+      ctx.fillStyle = bead.hex
+      ctx.fillRect(x * scale, y * scale, scale, scale)
+    }
+  }
+
+  const blob = await canvasToPngBlob(canvas)
+  const safeName = sanitizeFilename(title)
+  triggerBlobDownload(blob, `${safeName}_pixel_${width}x${height}_${scale}x.png`)
+}

@@ -1,0 +1,600 @@
+import type { BeadColor, ConvertOptions, DeltaEMetric } from '../types/bead'
+import { getActivePalette } from '../data/beadPalette'
+import {
+  BeadColorMatcher,
+  clampByte,
+  computeDeltaE,
+  rgbDistance,
+  rgbToLab
+} from './colorScience'
+
+export interface ConversionResult {
+  grid: Array<string | null>
+  width: number
+  height: number
+  totalBeads: number
+  uniqueColors: number
+}
+
+function adjustPixelColor(
+  r: number,
+  g: number,
+  b: number,
+  brightness: number,
+  contrast: number,
+  saturation: number
+): [number, number, number] {
+  // 1. Brightness (-100..100 -> -128..128)
+  const brightOffset = brightness * 1.28
+  let rr = r + brightOffset
+  let gg = g + brightOffset
+  let bb = b + brightOffset
+
+  // 2. Contrast (-100..100)
+  const cVal = contrast * 2.55
+  const cFactor = (259 * (cVal + 255)) / (255 * (259 - cVal))
+  rr = cFactor * (rr - 128) + 128
+  gg = cFactor * (gg - 128) + 128
+  bb = cFactor * (bb - 128) + 128
+
+  // 3. Saturation (-100..100 -> factor 0..2)
+  const satFactor = 1 + saturation / 100
+  const gray = 0.2126 * rr + 0.7152 * gg + 0.0722 * bb
+  rr = gray + (rr - gray) * satFactor
+  gg = gray + (gg - gray) * satFactor
+  bb = gray + (bb - gray) * satFactor
+
+  return [clampByte(rr), clampByte(gg), clampByte(bb)]
+}
+
+/**
+ * Computes a boolean mask (1 = empty/removed, 0 = active foreground bead)
+ * handling BOTH alpha transparency (alpha < 128) AND solid-color background removal
+ * (with RGB Euclidean tolerance + optional edge-connected flood fill to avoid deleting interior regions).
+ */
+function buildEmptyMask(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  removeBg: boolean,
+  bgColor: readonly [number, number, number],
+  bgTolerance: number,
+  bgEdgeOnly: boolean
+): Uint8Array {
+  const total = width * height
+  const empty = new Uint8Array(total)
+
+  // Step 1: Alpha channel transparency always maps to empty cell (no bead)
+  for (let i = 0; i < total; i++) {
+    if (rgba[i * 4 + 3] < 128) {
+      empty[i] = 1
+    }
+  }
+
+  if (!removeBg) return empty
+
+  const isBgMatch = (idx: number): boolean => {
+    if (empty[idx] === 1) return true
+    const off = idx * 4
+    const dist = rgbDistance([rgba[off], rgba[off + 1], rgba[off + 2]], bgColor)
+    return dist <= bgTolerance
+  }
+
+  if (!bgEdgeOnly) {
+    // Global color keying
+    for (let i = 0; i < total; i++) {
+      if (empty[i] === 0 && isBgMatch(i)) {
+        empty[i] = 1
+      }
+    }
+    return empty
+  }
+
+  // Edge-connected BFS flood fill: starts from all 4 border edges (including pixels adjacent to transparent borders)
+  const visited = new Uint8Array(total)
+  const queue = new Int32Array(total)
+  let head = 0
+  let tail = 0
+
+  const enqueueIfMatch = (idx: number) => {
+    if (visited[idx]) return
+    if (isBgMatch(idx)) {
+      visited[idx] = 1
+      empty[idx] = 1
+      queue[tail++] = idx
+    }
+  }
+
+  // Seed top & bottom rows
+  for (let x = 0; x < width; x++) {
+    enqueueIfMatch(x)
+    enqueueIfMatch((height - 1) * width + x)
+  }
+  // Seed left & right columns
+  for (let y = 0; y < height; y++) {
+    enqueueIfMatch(y * width)
+    enqueueIfMatch(y * width + (width - 1))
+  }
+  // Also seed transparent pixels so Contain-mode margins propagate cleanly into solid borders
+  for (let i = 0; i < total; i++) {
+    if (empty[i] === 1 && !visited[i]) {
+      visited[i] = 1
+      queue[tail++] = i
+    }
+  }
+
+  while (head < tail) {
+    const idx = queue[head++]
+    const x = idx % width
+    const y = (idx - x) / width
+
+    if (x > 0) enqueueIfMatch(idx - 1)
+    if (x + 1 < width) enqueueIfMatch(idx + 1)
+    if (y > 0) enqueueIfMatch(idx - width)
+    if (y + 1 < height) enqueueIfMatch(idx + width)
+  }
+
+  return empty
+}
+
+/**
+ * Deterministic K-Means++ in CIELAB space followed by perceptual snapping to distinct
+ * bead colors in the active palette, ensuring crisp color reduction (Color Limit).
+ */
+function selectReducedPalette(
+  labSamples: Array<[number, number, number]>,
+  candidates: readonly BeadColor[],
+  maxColors: number,
+  metric: DeltaEMetric
+): BeadColor[] {
+  if (labSamples.length === 0) return candidates.slice(0, Math.max(1, maxColors))
+
+  // First, check how many unique bead colors naturally appear without limiting
+  const initialCounts = new Map<string, { bead: BeadColor; count: number }>()
+  for (let i = 0; i < labSamples.length; i++) {
+    const lab = labSamples[i]
+    let best = candidates[0]
+    let bestDist = Infinity
+    for (let j = 0; j < candidates.length; j++) {
+      const c = candidates[j]
+      const dL = lab[0] - c.lab[0]
+      const da = lab[1] - c.lab[1]
+      const db = lab[2] - c.lab[2]
+      const d = dL * dL + da * da + db * db
+      if (d < bestDist) {
+        bestDist = d
+        best = c
+      }
+    }
+    const existing = initialCounts.get(best.code)
+    if (existing) {
+      existing.count++
+    } else {
+      initialCounts.set(best.code, { bead: best, count: 1 })
+    }
+  }
+
+  if (initialCounts.size <= maxColors) {
+    return Array.from(initialCounts.values()).map((v) => v.bead)
+  }
+
+  // Weighted distinct color histogram from initial pass for fast, stable K-Means++
+  const weighted = Array.from(initialCounts.values()).sort((a, b) => b.count - a.count)
+  const k = Math.min(maxColors, weighted.length)
+
+  // Deterministic K-Means++ initialization: pick most frequent color first, then farthest-weighted
+  const centroids: Array<[number, number, number]> = [[...weighted[0].bead.lab]]
+  const minDists = new Float64Array(weighted.length).fill(Infinity)
+
+  for (let cIdx = 1; cIdx < k; cIdx++) {
+    const last = centroids[cIdx - 1]
+    let bestScore = -1
+    let bestItemIdx = 0
+
+    for (let i = 0; i < weighted.length; i++) {
+      const lab = weighted[i].bead.lab
+      const dL = lab[0] - last[0]
+      const da = lab[1] - last[1]
+      const db = lab[2] - last[2]
+      const distSq = dL * dL + da * da + db * db
+      if (distSq < minDists[i]) {
+        minDists[i] = distSq
+      }
+      // Weight by sqrt(count) so minor accent details still have a voice without noise dominating
+      const score = minDists[i] * Math.sqrt(weighted[i].count)
+      if (score > bestScore) {
+        bestScore = score
+        bestItemIdx = i
+      }
+    }
+    centroids.push([...weighted[bestItemIdx].bead.lab])
+  }
+
+  // Run 10 iterations of weighted Lloyd's K-Means in CIELAB
+  const assignments = new Int32Array(weighted.length)
+  for (let iter = 0; iter < 10; iter++) {
+    let changed = false
+    for (let i = 0; i < weighted.length; i++) {
+      const lab = weighted[i].bead.lab
+      let bestCluster = 0
+      let bestDist = Infinity
+      for (let c = 0; c < k; c++) {
+        const cen = centroids[c]
+        const dL = lab[0] - cen[0]
+        const da = lab[1] - cen[1]
+        const db = lab[2] - cen[2]
+        const d = dL * dL + da * da + db * db
+        if (d < bestDist) {
+          bestDist = d
+          bestCluster = c
+        }
+      }
+      if (assignments[i] !== bestCluster) {
+        assignments[i] = bestCluster
+        changed = true
+      }
+    }
+
+    const sumL = new Float64Array(k)
+    const sumA = new Float64Array(k)
+    const sumB = new Float64Array(k)
+    const sumW = new Float64Array(k)
+
+    for (let i = 0; i < weighted.length; i++) {
+      const c = assignments[i]
+      const w = weighted[i].count
+      const lab = weighted[i].bead.lab
+      sumL[c] += lab[0] * w
+      sumA[c] += lab[1] * w
+      sumB[c] += lab[2] * w
+      sumW[c] += w
+    }
+
+    for (let c = 0; c < k; c++) {
+      if (sumW[c] > 0) {
+        centroids[c] = [sumL[c] / sumW[c], sumA[c] / sumW[c], sumB[c] / sumW[c]]
+      }
+    }
+
+    if (!changed) break
+  }
+
+  // Snap each centroid to the closest unique BeadColor in candidates using exact Delta E metric
+  const chosen: BeadColor[] = []
+  const usedCodes = new Set<string>()
+
+  // Sort clusters by total pixel weight descending so dominant tones pick first
+  const clusterWeight = new Float64Array(k)
+  for (let i = 0; i < weighted.length; i++) {
+    clusterWeight[assignments[i]] += weighted[i].count
+  }
+  const order = Array.from({ length: k }, (_, i) => i).sort(
+    (a, b) => clusterWeight[b] - clusterWeight[a]
+  )
+
+  for (const c of order) {
+    const cen = centroids[c]
+    let best: BeadColor | null = null
+    let bestDist = Infinity
+    for (let j = 0; j < candidates.length; j++) {
+      const cand = candidates[j]
+      if (usedCodes.has(cand.code)) continue
+      const d = computeDeltaE(cen, cand.lab, metric)
+      if (d < bestDist) {
+        bestDist = d
+        best = cand
+      }
+    }
+    if (best) {
+      usedCodes.add(best.code)
+      chosen.push(best)
+    }
+  }
+
+  return chosen.length > 0 ? chosen : candidates.slice(0, 1)
+}
+
+/**
+ * Progressive halving downsample to avoid single-pass aliasing when shrinking
+ * high-resolution photos (e.g. 2000px) down to small bead grids (40~104px).
+ */
+function progressiveDownsample(
+  img: HTMLImageElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  dstW: number,
+  dstH: number
+): HTMLCanvasElement {
+  let curW = Math.max(dstW, Math.round(sw))
+  let curH = Math.max(dstH, Math.round(sh))
+
+  let currentCanvas = document.createElement('canvas')
+  currentCanvas.width = curW
+  currentCanvas.height = curH
+  const c0 = currentCanvas.getContext('2d')!
+  c0.imageSmoothingEnabled = true
+  c0.imageSmoothingQuality = 'high'
+  c0.drawImage(img, sx, sy, sw, sh, 0, 0, curW, curH)
+
+  while (curW * 0.5 > dstW * 1.15 || curH * 0.5 > dstH * 1.15) {
+    const nextW = curW * 0.5 > dstW ? Math.max(dstW, Math.round(curW * 0.5)) : dstW
+    const nextH = curH * 0.5 > dstH ? Math.max(dstH, Math.round(curH * 0.5)) : dstH
+    const nextCanvas = document.createElement('canvas')
+    nextCanvas.width = nextW
+    nextCanvas.height = nextH
+    const nctx = nextCanvas.getContext('2d')!
+    nctx.imageSmoothingEnabled = true
+    nctx.imageSmoothingQuality = 'high'
+    nctx.drawImage(currentCanvas, 0, 0, curW, curH, 0, 0, nextW, nextH)
+    currentCanvas = nextCanvas
+    curW = nextW
+    curH = nextH
+  }
+
+  return currentCanvas
+}
+
+/**
+ * Applies a clean 3x3 unsharp-mask sharpen pass on active foreground pixels
+ * to preserve facial features & crisp line art before quantization.
+ */
+function applyUnsharpMask(
+  bufR: Float32Array,
+  bufG: Float32Array,
+  bufB: Float32Array,
+  emptyMask: Uint8Array,
+  width: number,
+  height: number,
+  amountPercent: number
+): void {
+  if (amountPercent <= 0) return
+  const strength = (amountPercent / 100) * 1.15
+  const srcR = new Float32Array(bufR)
+  const srcG = new Float32Array(bufG)
+  const srcB = new Float32Array(bufB)
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x
+      if (emptyMask[idx] === 1) continue
+
+      let sumR = 0
+      let sumG = 0
+      let sumB = 0
+      let wSum = 0
+
+      for (let oy = -1; oy <= 1; oy++) {
+        const ny = y + oy
+        if (ny < 0 || ny >= height) continue
+        for (let ox = -1; ox <= 1; ox++) {
+          const nx = x + ox
+          if (nx < 0 || nx >= width) continue
+          const nIdx = ny * width + nx
+          if (emptyMask[nIdx] === 1) continue
+          const w = ox === 0 && oy === 0 ? 4 : ox === 0 || oy === 0 ? 2 : 1
+          sumR += srcR[nIdx] * w
+          sumG += srcG[nIdx] * w
+          sumB += srcB[nIdx] * w
+          wSum += w
+        }
+      }
+
+      if (wSum > 0) {
+        const blurR = sumR / wSum
+        const blurG = sumG / wSum
+        const blurB = sumB / wSum
+        bufR[idx] = Math.max(0, Math.min(255, srcR[idx] + (srcR[idx] - blurR) * strength))
+        bufG[idx] = Math.max(0, Math.min(255, srcG[idx] + (srcG[idx] - blurG) * strength))
+        bufB[idx] = Math.max(0, Math.min(255, srcB[idx] + (srcB[idx] - blurB) * strength))
+      }
+    }
+  }
+}
+
+/**
+ * Converts an HTMLImageElement into a pixel-accurate Perler Bead blueprint grid
+ * using progressive downsampling, optional unsharp mask, CIELAB (CIEDE2000 / CIE76),
+ * K-Means++ color limit, smart background removal, and Floyd-Steinberg dithering.
+ */
+export function convertImageToBeadGrid(
+  img: HTMLImageElement,
+  options: ConvertOptions
+): ConversionResult {
+  const width = Math.max(1, Math.min(104, Math.round(options.targetWidth)))
+  const height = Math.max(1, Math.min(104, Math.round(options.targetHeight)))
+
+  // Render image onto an offscreen canvas at exact output pixel dimensions
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) {
+    throw new Error('Failed to create offscreen 2D context for image conversion.')
+  }
+
+  ctx.clearRect(0, 0, width, height)
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+
+  const srcW = img.naturalWidth || img.width
+  const srcH = img.naturalHeight || img.height
+  const srcAspect = srcW / Math.max(1, srcH)
+  const dstAspect = width / Math.max(1, height)
+
+  if (options.fitMode === 'cover') {
+    let sx = 0
+    let sy = 0
+    let sw = srcW
+    let sh = srcH
+    if (srcAspect > dstAspect) {
+      sw = srcH * dstAspect
+      sx = (srcW - sw) / 2
+    } else {
+      sh = srcW / dstAspect
+      sy = (srcH - sh) / 2
+    }
+    const stepped = progressiveDownsample(img, sx, sy, sw, sh, width, height)
+    ctx.drawImage(stepped, 0, 0, stepped.width, stepped.height, 0, 0, width, height)
+  } else {
+    let dx = 0
+    let dy = 0
+    let dw = width
+    let dh = height
+    if (srcAspect > dstAspect) {
+      dh = Math.max(1, Math.round(width / srcAspect))
+      dy = Math.floor((height - dh) / 2)
+    } else {
+      dw = Math.max(1, Math.round(height * srcAspect))
+      dx = Math.floor((width - dw) / 2)
+    }
+    const stepped = progressiveDownsample(img, 0, 0, srcW, srcH, dw, dh)
+    ctx.drawImage(stepped, 0, 0, stepped.width, stepped.height, dx, dy, dw, dh)
+  }
+
+  const imageData = ctx.getImageData(0, 0, width, height)
+  const rawRgba = imageData.data
+  const total = width * height
+
+  // Build empty mask BEFORE brightness/contrast adjustments so user's picked bgColor matches accurately
+  const emptyMask = buildEmptyMask(
+    rawRgba,
+    width,
+    height,
+    options.removeBg,
+    options.bgColor,
+    options.bgTolerance,
+    options.bgEdgeOnly
+  )
+
+  // Floating-point RGB working buffer for preprocessing + optional sharpen + Floyd-Steinberg diffusion
+  const bufR = new Float32Array(total)
+  const bufG = new Float32Array(total)
+  const bufB = new Float32Array(total)
+
+  const hasColorAdjust =
+    options.brightness !== 0 || options.contrast !== 0 || options.saturation !== 0
+
+  for (let i = 0; i < total; i++) {
+    if (emptyMask[i] === 1) continue
+    const off = i * 4
+    let r = rawRgba[off]
+    let g = rawRgba[off + 1]
+    let b = rawRgba[off + 2]
+    if (hasColorAdjust) {
+      ;[r, g, b] = adjustPixelColor(
+        r,
+        g,
+        b,
+        options.brightness,
+        options.contrast,
+        options.saturation
+      )
+    }
+    bufR[i] = r
+    bufG[i] = g
+    bufB[i] = b
+  }
+
+  // Optional 3x3 unsharp mask to crisp up eyes/edges on small pixel grids
+  if (options.sharpen > 0) {
+    applyUnsharpMask(bufR, bufG, bufB, emptyMask, width, height, options.sharpen)
+  }
+
+  const labSamples: Array<[number, number, number]> = []
+  if (options.useColorLimit) {
+    for (let i = 0; i < total; i++) {
+      if (emptyMask[i] === 1) continue
+      labSamples.push(rgbToLab(clampByte(bufR[i]), clampByte(bufG[i]), clampByte(bufB[i])))
+    }
+  }
+
+  // Active palette locked to 221 / 291 + special-effect exclusion toggle
+  let candidates = getActivePalette(options.paletteSeries, options.excludeSpecialEffects)
+  if (options.useColorLimit && options.maxColors > 0) {
+    candidates = selectReducedPalette(
+      labSamples,
+      candidates,
+      Math.max(2, Math.min(64, options.maxColors)),
+      options.deltaEMetric
+    )
+  }
+
+  const matcher = new BeadColorMatcher(candidates, options.deltaEMetric)
+  const grid = new Array<string | null>(total).fill(null)
+  const uniqueSet = new Set<string>()
+  let totalBeads = 0
+  const ditherFactor = Math.max(0, Math.min(1, (options.ditherStrength ?? 75) / 100))
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x
+      if (emptyMask[idx] === 1) {
+        grid[idx] = null
+        continue
+      }
+
+      const oldR = clampByte(bufR[idx])
+      const oldG = clampByte(bufG[idx])
+      const oldB = clampByte(bufB[idx])
+
+      const matched = matcher.matchRgb(oldR, oldG, oldB)
+      grid[idx] = matched.code
+      uniqueSet.add(matched.code)
+      totalBeads++
+
+      if (options.dithering && ditherFactor > 0) {
+        const errR = (oldR - matched.rgb[0]) * ditherFactor
+        const errG = (oldG - matched.rgb[1]) * ditherFactor
+        const errB = (oldB - matched.rgb[2]) * ditherFactor
+
+        const diffuse = (nx: number, ny: number, weight: number) => {
+          if (nx < 0 || nx >= width || ny < 0 || ny >= height) return
+          const nIdx = ny * width + nx
+          if (emptyMask[nIdx] === 1) return
+          bufR[nIdx] = Math.max(0, Math.min(255, bufR[nIdx] + errR * weight))
+          bufG[nIdx] = Math.max(0, Math.min(255, bufG[nIdx] + errG * weight))
+          bufB[nIdx] = Math.max(0, Math.min(255, bufB[nIdx] + errB * weight))
+        }
+
+        diffuse(x + 1, y, 7 / 16)
+        diffuse(x - 1, y + 1, 3 / 16)
+        diffuse(x, y + 1, 5 / 16)
+        diffuse(x + 1, y + 1, 1 / 16)
+      }
+    }
+  }
+
+  return {
+    grid,
+    width,
+    height,
+    totalBeads,
+    uniqueColors: uniqueSet.size
+  }
+}
+
+/**
+ * Samples the RGB color at a normalized coordinate (0..1, 0..1) on an image
+ * for the interactive solid-background eyedropper.
+ */
+export function sampleImageColorAt(
+  img: HTMLImageElement,
+  normX: number,
+  normY: number
+): [number, number, number] {
+  const srcW = img.naturalWidth || img.width
+  const srcH = img.naturalHeight || img.height
+  const px = Math.max(0, Math.min(srcW - 1, Math.floor(normX * srcW)))
+  const py = Math.max(0, Math.min(srcH - 1, Math.floor(normY * srcH)))
+
+  const canvas = document.createElement('canvas')
+  canvas.width = 1
+  canvas.height = 1
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return [255, 255, 255]
+  ctx.drawImage(img, px, py, 1, 1, 0, 0, 1, 1)
+  const data = ctx.getImageData(0, 0, 1, 1).data
+  return [data[0], data[1], data[2]]
+}
