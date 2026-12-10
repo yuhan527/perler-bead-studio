@@ -388,48 +388,6 @@ function selectReducedPalette(
 }
 
 /**
- * Progressive halving downsample to avoid single-pass aliasing when shrinking
- * high-resolution photos (e.g. 2000px) down to small bead grids (40~104px).
- */
-function progressiveDownsample(
-  img: HTMLImageElement,
-  sx: number,
-  sy: number,
-  sw: number,
-  sh: number,
-  dstW: number,
-  dstH: number
-): HTMLCanvasElement {
-  let curW = Math.max(dstW, Math.round(sw))
-  let curH = Math.max(dstH, Math.round(sh))
-
-  let currentCanvas = document.createElement('canvas')
-  currentCanvas.width = curW
-  currentCanvas.height = curH
-  const c0 = currentCanvas.getContext('2d')!
-  c0.imageSmoothingEnabled = true
-  c0.imageSmoothingQuality = 'high'
-  c0.drawImage(img, sx, sy, sw, sh, 0, 0, curW, curH)
-
-  while (curW * 0.5 > dstW * 1.15 || curH * 0.5 > dstH * 1.15) {
-    const nextW = curW * 0.5 > dstW ? Math.max(dstW, Math.round(curW * 0.5)) : dstW
-    const nextH = curH * 0.5 > dstH ? Math.max(dstH, Math.round(curH * 0.5)) : dstH
-    const nextCanvas = document.createElement('canvas')
-    nextCanvas.width = nextW
-    nextCanvas.height = nextH
-    const nctx = nextCanvas.getContext('2d')!
-    nctx.imageSmoothingEnabled = true
-    nctx.imageSmoothingQuality = 'high'
-    nctx.drawImage(currentCanvas, 0, 0, curW, curH, 0, 0, nextW, nextH)
-    currentCanvas = nextCanvas
-    curW = nextW
-    curH = nextH
-  }
-
-  return currentCanvas
-}
-
-/**
  * Applies a clean 3x3 unsharp-mask sharpen pass on active foreground pixels
  * to preserve facial features & crisp line art before quantization.
  */
@@ -487,21 +445,29 @@ function applyUnsharpMask(
 }
 
 /**
- * Mode-based dominant-color block pooling for flat-color cartoons / vector art / stickers.
- * Unlike bilinear downsampling (which blends black outlines with neighboring fills into dozens
- * of muddy intermediate colors), this samples the dominant quantized color cluster per cell
- * while preserving crisp dark line art (>= 26% dark stroke coverage).
+ * High-resolution background removal + clean foreground-only downsampling.
+ *
+ * Crucial design: Runs edge-connected background removal & anti-aliasing defringe
+ * at HIGH resolution (up to 720px) BEFORE downsampling to the bead grid.
+ * That guarantees:
+ * 1) Thin cartoon outlines (e.g. around a white Santa hat pom-pom or white paws) remain
+ *    100% airtight at high resolution so outer background removal NEVER leaks inside!
+ * 2) Removed outer background pixels become alpha=0 before downsampling, so they NEVER
+ *    bleed muddy grey/white fringe into subject edges!
+ * 3) In Cartoon Mode, mode-based dominant-color pooling + crisp dark-outline preservation
+ *    (>= 14% dark pixels) keeps flat fills solid and outlines sharp without breaking.
  */
-function dominantBlockDownsample(
+function highResMaskAndDownsample(
   img: HTMLImageElement,
   sx: number,
   sy: number,
   sw: number,
   sh: number,
   dstW: number,
-  dstH: number
+  dstH: number,
+  options: ConvertOptions
 ): HTMLCanvasElement {
-  const maxWorkEdge = 900
+  const maxWorkEdge = 720
   const idealScale = Math.max(2, Math.min(8, Math.floor(Math.max(sw / dstW, sh / dstH))))
   const scale = Math.max(
     2,
@@ -519,7 +485,27 @@ function dominantBlockDownsample(
   sctx.imageSmoothingQuality = 'high'
   sctx.drawImage(img, sx, sy, sw, sh, 0, 0, workW, workH)
 
-  const srcData = sctx.getImageData(0, 0, workW, workH).data
+  const workImg = sctx.getImageData(0, 0, workW, workH)
+  const srcData = workImg.data
+
+  // Step 1: Run background removal & subtle edge defringe AT HIGH RESOLUTION before downsampling!
+  const workEmpty = buildEmptyMask(
+    srcData,
+    workW,
+    workH,
+    options.removeBg,
+    options.bgColor,
+    options.bgTolerance,
+    options.bgEdgeOnly,
+    options.defringeEdge
+  )
+  for (let i = 0; i < workEmpty.length; i++) {
+    if (workEmpty[i] === 1) {
+      srcData[i * 4 + 3] = 0
+    }
+  }
+
+  // Step 2: Downsample ONLY surviving foreground pixels (alpha >= 128) into exact (dstW x dstH)
   const outCanvas = document.createElement('canvas')
   outCanvas.width = dstW
   outCanvas.height = dstH
@@ -536,11 +522,16 @@ function dominantBlockDownsample(
 
       let totalPx = 0
       let opaquePx = 0
+      let sumR = 0
+      let sumG = 0
+      let sumB = 0
       let darkPx = 0
       let darkR = 0
       let darkG = 0
       let darkB = 0
-      const buckets = new Map<number, { count: number; sumR: number; sumG: number; sumB: number }>()
+      const buckets = options.cartoonMode
+        ? new Map<number, { count: number; sumR: number; sumG: number; sumB: number }>()
+        : null
 
       for (let py = y0; py < y1; py++) {
         for (let px = x0; px < x1; px++) {
@@ -551,49 +542,65 @@ function dominantBlockDownsample(
           const r = srcData[off]
           const g = srcData[off + 1]
           const b = srcData[off + 2]
-          const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
-          if (luma < 68) {
-            darkPx++
-            darkR += r
-            darkG += g
-            darkB += b
-          }
-          const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)
-          const entry = buckets.get(key)
-          if (entry) {
-            entry.count++
-            entry.sumR += r
-            entry.sumG += g
-            entry.sumB += b
-          } else {
-            buckets.set(key, { count: 1, sumR: r, sumG: g, sumB: b })
+          sumR += r
+          sumG += g
+          sumB += b
+
+          if (buckets) {
+            const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            if (luma < 84) {
+              darkPx++
+              darkR += r
+              darkG += g
+              darkB += b
+            }
+            const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)
+            const entry = buckets.get(key)
+            if (entry) {
+              entry.count++
+              entry.sumR += r
+              entry.sumG += g
+              entry.sumB += b
+            } else {
+              buckets.set(key, { count: 1, sumR: r, sumG: g, sumB: b })
+            }
           }
         }
       }
 
       const oOff = (dy * dstW + dx) * 4
-      if (opaquePx < totalPx * 0.45) {
+      // Cell is empty if foreground coverage is below threshold (38% in cartoon mode preserves thin hat tips/paws)
+      const coverageThresh = options.cartoonMode ? 0.36 : 0.44
+      if (opaquePx < totalPx * coverageThresh) {
         outData[oOff + 3] = 0
         continue
       }
 
-      // Preserve crisp cartoon outlines (eyes, whiskers, mouth, contours)
-      if (darkPx >= Math.max(1, opaquePx * 0.26)) {
-        outData[oOff] = Math.round(darkR / darkPx)
-        outData[oOff + 1] = Math.round(darkG / darkPx)
-        outData[oOff + 2] = Math.round(darkB / darkPx)
-        outData[oOff + 3] = 255
-        continue
-      }
+      if (buckets) {
+        // Preserve crisp thin cartoon outlines (14% threshold keeps pom-pom, whiskers & toes unbroken!)
+        if (darkPx >= Math.max(1, opaquePx * 0.14)) {
+          outData[oOff] = Math.round(darkR / darkPx)
+          outData[oOff + 1] = Math.round(darkG / darkPx)
+          outData[oOff + 2] = Math.round(darkB / darkPx)
+          outData[oOff + 3] = 255
+          continue
+        }
 
-      let best: { count: number; sumR: number; sumG: number; sumB: number } | null = null
-      for (const b of buckets.values()) {
-        if (!best || b.count > best.count) best = b
-      }
-      if (best) {
-        outData[oOff] = Math.round(best.sumR / best.count)
-        outData[oOff + 1] = Math.round(best.sumG / best.count)
-        outData[oOff + 2] = Math.round(best.sumB / best.count)
+        let best: { count: number; sumR: number; sumG: number; sumB: number } | null = null
+        for (const b of buckets.values()) {
+          if (!best || b.count > best.count) best = b
+        }
+        if (best) {
+          outData[oOff] = Math.round(best.sumR / best.count)
+          outData[oOff + 1] = Math.round(best.sumG / best.count)
+          outData[oOff + 2] = Math.round(best.sumB / best.count)
+          outData[oOff + 3] = 255
+        }
+      } else {
+        // Photo mode: foreground-only mean (zero background color bleeding!)
+        outData[oOff] = Math.round(sumR / opaquePx)
+        outData[oOff + 1] = Math.round(sumG / opaquePx)
+        outData[oOff + 2] = Math.round(sumB / opaquePx)
         outData[oOff + 3] = 255
       }
     }
@@ -701,8 +708,6 @@ export function convertImageToBeadGrid(
   const srcAspect = crop.sw / Math.max(1, crop.sh)
   const dstAspect = width / Math.max(1, height)
 
-  const downsampleFn = options.cartoonMode ? dominantBlockDownsample : progressiveDownsample
-
   if (options.fitMode === 'cover') {
     let sx = crop.sx
     let sy = crop.sy
@@ -715,8 +720,8 @@ export function convertImageToBeadGrid(
       sh = crop.sw / dstAspect
       sy = crop.sy + (crop.sh - sh) / 2
     }
-    const stepped = downsampleFn(img, sx, sy, sw, sh, width, height)
-    ctx.imageSmoothingEnabled = !options.cartoonMode
+    const stepped = highResMaskAndDownsample(img, sx, sy, sw, sh, width, height, options)
+    ctx.imageSmoothingEnabled = false
     ctx.drawImage(stepped, 0, 0, stepped.width, stepped.height, 0, 0, width, height)
   } else {
     let dx = 0
@@ -730,8 +735,17 @@ export function convertImageToBeadGrid(
       dw = Math.max(1, Math.round(height * srcAspect))
       dx = Math.floor((width - dw) / 2)
     }
-    const stepped = downsampleFn(img, crop.sx, crop.sy, crop.sw, crop.sh, dw, dh)
-    ctx.imageSmoothingEnabled = !options.cartoonMode
+    const stepped = highResMaskAndDownsample(
+      img,
+      crop.sx,
+      crop.sy,
+      crop.sw,
+      crop.sh,
+      dw,
+      dh,
+      options
+    )
+    ctx.imageSmoothingEnabled = false
     ctx.drawImage(stepped, 0, 0, stepped.width, stepped.height, dx, dy, dw, dh)
   }
   ctx.restore()
@@ -740,17 +754,14 @@ export function convertImageToBeadGrid(
   const rawRgba = imageData.data
   const total = width * height
 
-  // Build empty mask BEFORE brightness/contrast adjustments so user's picked bgColor matches accurately
-  const emptyMask = buildEmptyMask(
-    rawRgba,
-    width,
-    height,
-    options.removeBg,
-    options.bgColor,
-    options.bgTolerance,
-    options.bgEdgeOnly,
-    options.defringeEdge
-  )
+  // Background removal already ran cleanly at high resolution before downsampling!
+  // Only transparent cells (alpha < 128) map to empty grid cells now.
+  const emptyMask = new Uint8Array(total)
+  for (let i = 0; i < total; i++) {
+    if (rawRgba[i * 4 + 3] < 128) {
+      emptyMask[i] = 1
+    }
+  }
 
   // Floating-point RGB working buffer for preprocessing + optional sharpen + Floyd-Steinberg diffusion
   const bufR = new Float32Array(total)
