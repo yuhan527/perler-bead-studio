@@ -19,7 +19,7 @@ const store = useStudioStore()
 const jsonInputRef = ref<HTMLInputElement | null>(null)
 const isDirectExporting = ref(false)
 
-async function handleQuickDirectExport() {
+async function handleQuickDirectExport(mirrorH = false) {
   if (isDirectExporting.value) return
   isDirectExporting.value = true
   try {
@@ -33,9 +33,15 @@ async function handleQuickDirectExport() {
       showCodes: true,
       pegboardSize: store.viewOptions.pegboardSize,
       showPegboardLines: false,
-      watermark: { ...store.watermark }
+      watermark: { ...store.watermark },
+      mirrorH
     })
-    store.showToast('已直接导出不分板超清完整图纸 (PNG)', 'success')
+    store.showToast(
+      mirrorH
+        ? '已直接导出左右镜像版超清完整图纸 (PNG)'
+        : '已直接导出普通版超清完整图纸 (PNG)',
+      'success'
+    )
   } catch (err) {
     store.showToast(err instanceof Error ? err.message : '整图导出失败', 'warning')
   } finally {
@@ -148,16 +154,26 @@ async function onJsonFileSelected(e: Event) {
       <button
         class="studio-btn primary"
         :disabled="isDirectExporting"
-        title="不分板，一键直接下载完整超清拼豆制作图纸 PNG"
-        @click="handleQuickDirectExport"
+        title="不分板，一键直接下载普通版超清完整拼豆图纸 PNG"
+        @click="handleQuickDirectExport(false)"
       >
         <AppIcon name="download" :size="15" />
-        <span>直出整图 PNG</span>
+        <span>直出普通图</span>
       </button>
 
       <button
         class="studio-btn"
-        title="打开导出中心：可选真实烫豆质感、分板打包 ZIP 或纯像素 PNG"
+        :disabled="isDirectExporting"
+        title="不分板，一键直接下载左右镜像版超清完整拼豆图纸 PNG（不改动原画布）"
+        @click="handleQuickDirectExport(true)"
+      >
+        <AppIcon name="flip-h" :size="14" />
+        <span>直出镜像图</span>
+      </button>
+
+      <button
+        class="studio-btn"
+        title="打开导出中心：支持普通/镜像、水印设置、分板打包 ZIP 或纯像素 PNG"
         @click="emit('open-export')"
       >
         <AppIcon name="layers" :size="14" />

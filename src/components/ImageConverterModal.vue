@@ -273,7 +273,7 @@ function resetColorAdjust() {
 
 const isExportingDirect = ref(false)
 
-async function handleDirectExportPng() {
+async function handleDirectExportPng(forceMirrorH = false) {
   if (!lastResult.value) return
   isExportingDirect.value = true
   try {
@@ -287,9 +287,15 @@ async function handleDirectExportPng() {
       showCodes: true,
       pegboardSize: store.viewOptions.pegboardSize,
       showPegboardLines: false,
-      watermark: { ...store.watermark }
+      watermark: { ...store.watermark },
+      mirrorH: forceMirrorH
     })
-    store.showToast('已直接导出不分板超清完整图纸 (PNG)', 'success')
+    store.showToast(
+      forceMirrorH
+        ? '已直接导出镜像版超清图纸 (PNG)'
+        : '已直接导出普通版超清图纸 (PNG)',
+      'success'
+    )
   } catch (err) {
     store.showToast(err instanceof Error ? err.message : '直接导出图纸失败', 'warning')
   } finally {
@@ -691,14 +697,22 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="modal-footer">
-        <span class="footer-tip">提示：可直接下载不分板整图 PNG，或导入画布继续精修/清理杂点。</span>
+        <span class="footer-tip">提示：可直接导出普通/镜像整图，或导入画布精修。</span>
         <button class="studio-btn" @click="emit('close')">取消</button>
         <button
           class="studio-btn sage"
           :disabled="!lastResult || isExportingDirect"
-          @click="handleDirectExportPng"
+          @click="handleDirectExportPng(false)"
         >
-          <AppIcon name="download" :size="14" /> 直接导出整图 PNG
+          <AppIcon name="download" :size="14" /> 导出普通图
+        </button>
+        <button
+          class="studio-btn"
+          :disabled="!lastResult || isExportingDirect"
+          title="在当前预览基础上直接导出左右镜像版 PNG"
+          @click="handleDirectExportPng(true)"
+        >
+          <AppIcon name="flip-h" :size="14" /> 导出镜像图
         </button>
         <button
           class="studio-btn primary"

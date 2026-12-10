@@ -52,11 +52,20 @@ function buildConfig(): BlueprintExportConfig {
   }
 }
 
-async function handleFullExport() {
+async function handleFullExport(overrideMirrorH?: boolean) {
   isBusy.value = true
   try {
-    await exportFullBlueprintPng(buildConfig())
-    store.showToast('超清完整拼豆制作图纸已导出（不分板整图 PNG）', 'success')
+    const cfg = buildConfig()
+    if (overrideMirrorH !== undefined) {
+      cfg.mirrorH = overrideMirrorH
+    }
+    await exportFullBlueprintPng(cfg)
+    store.showToast(
+      cfg.mirrorH || cfg.mirrorV
+        ? '已导出镜像版超清完整图纸 (PNG)'
+        : '已导出普通版超清完整图纸 (PNG)',
+      'success'
+    )
   } catch (err) {
     store.showToast(err instanceof Error ? err.message : '整图导出失败', 'warning')
   } finally {
@@ -287,13 +296,23 @@ async function handlePurePixelExport() {
                 <span>在整图上额外显示拼板分界红虚线（不勾则为纯净不分板整图）</span>
               </label>
             </div>
-            <button
-              class="studio-btn primary"
-              :disabled="isBusy"
-              @click="handleFullExport"
-            >
-              <AppIcon name="download" :size="15" /> 直接导出整图 PNG
-            </button>
+            <div class="full-export-actions">
+              <button
+                class="studio-btn primary"
+                :disabled="isBusy"
+                @click="handleFullExport(false)"
+              >
+                <AppIcon name="download" :size="14" /> 导出普通整图
+              </button>
+              <button
+                class="studio-btn sage"
+                :disabled="isBusy"
+                title="一键导出左右镜像版整图 PNG（不改动原画布，适合烫豆翻面）"
+                @click="handleFullExport(true)"
+              >
+                <AppIcon name="flip-h" :size="14" /> 导出镜像整图
+              </button>
+            </div>
           </div>
         </div>
 
@@ -560,7 +579,8 @@ async function handlePurePixelExport() {
   border-color: var(--accent);
 }
 
-.tile-zip-actions {
+.tile-zip-actions,
+.full-export-actions {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -647,11 +667,13 @@ async function handlePurePixelExport() {
     align-items: stretch;
   }
 
-  .tile-zip-actions {
+  .tile-zip-actions,
+  .full-export-actions {
     flex-direction: row;
   }
 
-  .tile-zip-actions button {
+  .tile-zip-actions button,
+  .full-export-actions button {
     flex: 1;
   }
 
