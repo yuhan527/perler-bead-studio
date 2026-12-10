@@ -473,7 +473,7 @@ function highResMaskAndDownsample(
   dstH: number,
   options: ConvertOptions
 ): HTMLCanvasElement {
-  const maxWorkEdge = 720
+  const maxWorkEdge = 960
   const idealScale = Math.max(2, Math.min(8, Math.floor(Math.max(sw / dstW, sh / dstH))))
   const scale = Math.max(
     2,
@@ -519,6 +519,24 @@ function highResMaskAndDownsample(
   const outImg = octx.createImageData(dstW, dstH)
   const outData = outImg.data
 
+  interface SoftCluster {
+    count: number
+    sumR: number
+    sumG: number
+    sumB: number
+    meanR: number
+    meanG: number
+    meanB: number
+    isDark: boolean
+  }
+
+  const outlineRatio =
+    options.outlineWeight === 'thin'
+      ? 0.5
+      : options.outlineWeight === 'bold'
+      ? 0.24
+      : 0.34
+
   for (let dy = 0; dy < dstH; dy++) {
     const y0 = Math.floor((dy * workH) / dstH)
     const y1 = Math.max(y0 + 1, Math.floor(((dy + 1) * workH) / dstH))
@@ -535,9 +553,7 @@ function highResMaskAndDownsample(
       let darkR = 0
       let darkG = 0
       let darkB = 0
-      const buckets = options.cartoonMode
-        ? new Map<number, { count: number; sumR: number; sumG: number; sumB: number }>()
-        : null
+      const clusters: SoftCluster[] | null = options.cartoonMode ? [] : null
 
       for (let py = y0; py < y1; py++) {
         for (let px = x0; px < x1; px++) {
@@ -552,49 +568,82 @@ function highResMaskAndDownsample(
           sumG += g
           sumB += b
 
-          if (buckets) {
+          if (clusters) {
             const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
             const rgbChroma = Math.max(r, g, b) - Math.min(r, g, b)
-            // Only treat genuine low-chroma dark line-art ink as cartoon outline
-            // (so rich dark green leaves / dark brown fur never get muddied into outline!)
-            if (luma < 64 && rgbChroma < 46) {
+            const isDark = luma < 66 && rgbChroma < 46
+            if (isDark) {
               darkPx++
               darkR += r
               darkG += g
               darkB += b
             }
-            const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)
-            const entry = buckets.get(key)
-            if (entry) {
-              entry.count++
-              entry.sumR += r
-              entry.sumG += g
-              entry.sumB += b
+
+            // Boundary-free soft RGB clustering (radius 26) avoids 16-bin bit-shift flip-flopping
+            let matchedCluster: SoftCluster | null = null
+            for (let ci = 0; ci < clusters.length; ci++) {
+              const cl = clusters[ci]
+              const dr = r - cl.meanR
+              const dg = g - cl.meanG
+              const db = b - cl.meanB
+              if (dr * dr + dg * dg + db * db <= 26 * 26) {
+                matchedCluster = cl
+                break
+              }
+            }
+            if (matchedCluster) {
+              matchedCluster.count++
+              matchedCluster.sumR += r
+              matchedCluster.sumG += g
+              matchedCluster.sumB += b
+              matchedCluster.meanR = matchedCluster.sumR / matchedCluster.count
+              matchedCluster.meanG = matchedCluster.sumG / matchedCluster.count
+              matchedCluster.meanB = matchedCluster.sumB / matchedCluster.count
             } else {
-              buckets.set(key, { count: 1, sumR: r, sumG: g, sumB: b })
+              clusters.push({
+                count: 1,
+                sumR: r,
+                sumG: g,
+                sumB: b,
+                meanR: r,
+                meanG: g,
+                meanB: b,
+                isDark
+              })
             }
           }
         }
       }
 
       const oOff = (dy * dstW + dx) * 4
-      // Cell is empty if foreground coverage is below threshold (38% in cartoon mode preserves thin hat tips/paws)
-      const coverageThresh = options.cartoonMode ? 0.36 : 0.44
+      // Cell is empty if foreground coverage is below threshold
+      const coverageThresh = options.cartoonMode ? 0.35 : 0.44
       if (opaquePx < totalPx * coverageThresh) {
         outData[oOff + 3] = 0
         continue
       }
 
-      if (buckets) {
-        // Controlled single-bead outline threshold prevents double-thick chunky black blobs
-        // from choking tiny faces (like Jerry's 12x12 face) while keeping crisp line art.
-        const outlineRatio =
-          options.outlineWeight === 'thin'
-            ? 0.52
-            : options.outlineWeight === 'bold'
-            ? 0.24
-            : 0.38
-        if (darkPx >= Math.max(1, opaquePx * outlineRatio)) {
+      if (clusters) {
+        // Check if a vivid accent feature (e.g. green iris, red mouth) dominates non-dark area
+        const nonDarkPx = Math.max(1, opaquePx - darkPx)
+        let vividAccent: SoftCluster | null = null
+        let bestFill: SoftCluster | null = null
+
+        for (let ci = 0; ci < clusters.length; ci++) {
+          const cl = clusters[ci]
+          if (cl.isDark) continue
+          const chroma = Math.max(cl.meanR, cl.meanG, cl.meanB) - Math.min(cl.meanR, cl.meanG, cl.meanB)
+          if (chroma >= 44 && cl.count >= nonDarkPx * 0.36) {
+            if (!vividAccent || cl.count > vividAccent.count) vividAccent = cl
+          }
+          if (!bestFill || cl.count > bestFill.count) {
+            bestFill = cl
+          }
+        }
+
+        // Preserve crisp dark line-art outlines unless a strong vivid accent (like green eyes) fills the cell
+        const effectiveOutlineRatio = vividAccent ? Math.max(outlineRatio, 0.48) : outlineRatio
+        if (darkPx >= Math.max(1, opaquePx * effectiveOutlineRatio)) {
           outData[oOff] = Math.round(darkR / darkPx)
           outData[oOff + 1] = Math.round(darkG / darkPx)
           outData[oOff + 2] = Math.round(darkB / darkPx)
@@ -602,30 +651,11 @@ function highResMaskAndDownsample(
           continue
         }
 
-        // Exclude dark line-art ink pixels from non-outline bucket selection so partial
-        // stroke overlap never wins over clean interior fill colors.
-        let best: { count: number; sumR: number; sumG: number; sumB: number } | null = null
-        for (const b of buckets.values()) {
-          const avgR = b.sumR / b.count
-          const avgG = b.sumG / b.count
-          const avgB = b.sumB / b.count
-          const avgLuma = 0.2126 * avgR + 0.7152 * avgG + 0.0722 * avgB
-          const avgChroma = Math.max(avgR, avgG, avgB) - Math.min(avgR, avgG, avgB)
-          if (avgLuma < 64 && avgChroma < 46 && darkPx < opaquePx * outlineRatio) {
-            continue
-          }
-          if (!best || b.count > best.count) best = b
-        }
-        // Fallback if all buckets were dark
-        if (!best) {
-          for (const b of buckets.values()) {
-            if (!best || b.count > best.count) best = b
-          }
-        }
-        if (best) {
-          outData[oOff] = Math.round(best.sumR / best.count)
-          outData[oOff + 1] = Math.round(best.sumG / best.count)
-          outData[oOff + 2] = Math.round(best.sumB / best.count)
+        const chosen = vividAccent ?? bestFill ?? clusters[0]
+        if (chosen) {
+          outData[oOff] = Math.round(chosen.meanR)
+          outData[oOff + 1] = Math.round(chosen.meanG)
+          outData[oOff + 2] = Math.round(chosen.meanB)
           outData[oOff + 3] = 255
         }
       } else {
@@ -640,6 +670,76 @@ function highResMaskAndDownsample(
 
   octx.putImageData(outImg, 0, 0)
   return outCanvas
+}
+
+/**
+ * Edge-preserving 3x3 bilateral smoother for Cartoon Mode:
+ * flattens tiny JPEG/shading fluctuations inside uniform regions (like smooth grey fur)
+ * BEFORE discrete bead quantization, eliminating Voronoi boundary speckling while keeping
+ * sharp outlines, eyes, and color borders 100% crisp.
+ */
+function applyCartoonEdgePreservingSmooth(
+  bufR: Float32Array,
+  bufG: Float32Array,
+  bufB: Float32Array,
+  emptyMask: Uint8Array,
+  width: number,
+  height: number,
+  passes = 2
+): void {
+  const total = width * height
+  const tmpR = new Float32Array(total)
+  const tmpG = new Float32Array(total)
+  const tmpB = new Float32Array(total)
+  const radiusSq = 32 * 32
+
+  for (let p = 0; p < passes; p++) {
+    tmpR.set(bufR)
+    tmpG.set(bufG)
+    tmpB.set(bufB)
+
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = y * width + x
+        if (emptyMask[idx] === 1) continue
+
+        const r0 = tmpR[idx]
+        const g0 = tmpG[idx]
+        const b0 = tmpB[idx]
+        let sumR = r0 * 2
+        let sumG = g0 * 2
+        let sumB = b0 * 2
+        let sumW = 2
+
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy
+          if (ny < 0 || ny >= height) continue
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue
+            const nx = x + dx
+            if (nx < 0 || nx >= width) continue
+            const nIdx = ny * width + nx
+            if (emptyMask[nIdx] === 1) continue
+
+            const dr = tmpR[nIdx] - r0
+            const dg = tmpG[nIdx] - g0
+            const db = tmpB[nIdx] - b0
+            if (dr * dr + dg * dg + db * db <= radiusSq) {
+              const w = dx === 0 || dy === 0 ? 1.0 : 0.65
+              sumR += tmpR[nIdx] * w
+              sumG += tmpG[nIdx] * w
+              sumB += tmpB[nIdx] * w
+              sumW += w
+            }
+          }
+        }
+
+        bufR[idx] = sumR / sumW
+        bufG[idx] = sumG / sumW
+        bufB[idx] = sumB / sumW
+      }
+    }
+  }
 }
 
 /**
@@ -849,6 +949,11 @@ export function convertImageToBeadGrid(
     bufR[i] = r
     bufG[i] = g
     bufB[i] = b
+  }
+
+  // In Cartoon Mode, flatten tiny intra-region shading noise BEFORE bead quantization so flat fur/skin stays spotless!
+  if (options.cartoonMode) {
+    applyCartoonEdgePreservingSmooth(bufR, bufG, bufB, emptyMask, width, height, 2)
   }
 
   // Optional 3x3 unsharp mask to crisp up eyes/edges on small pixel grids

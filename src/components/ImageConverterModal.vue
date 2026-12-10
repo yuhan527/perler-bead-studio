@@ -48,7 +48,7 @@ const opts = reactive<ConvertOptions>({
   mirrorV: false,
   cartoonMode: true,
   outlineWeight: 'normal',
-  colorMergeDeltaE: 5,
+  colorMergeDeltaE: 7,
   deltaEMetric: 'ciede2000',
   useColorLimit: true,
   maxColors: 18,
@@ -109,7 +109,7 @@ function fitAspectToMax(maxEdge = 156) {
 function applyCartoonFlatPreset() {
   opts.cartoonMode = true
   opts.outlineWeight = 'normal'
-  opts.colorMergeDeltaE = 5
+  opts.colorMergeDeltaE = 7
   opts.useColorLimit = true
   opts.maxColors = 18
   opts.sharpen = 0
@@ -182,7 +182,7 @@ function loadFile(file: File) {
     if (isCartoon) {
       if (curMax < 80) fitAspectToMax(80)
       opts.cartoonMode = true
-      opts.colorMergeDeltaE = 5
+      opts.colorMergeDeltaE = 7
       opts.useColorLimit = true
       opts.maxColors = 18
       opts.sharpen = 0
@@ -244,12 +244,13 @@ function drawResultToCanvas(
   result: ConversionResult,
   targetBoxCss: number,
   drawGrid: boolean,
-  trackBounds = false
+  trackBounds = false,
+  showWatermark = false
 ) {
   const dpr = Math.min(2, window.devicePixelRatio || 1)
   const rulerPad = Math.round(20 * dpr)
   const targetBox = Math.round(targetBoxCss * dpr) - rulerPad * 2
-  const cellPx = Math.max(3, Math.floor(targetBox / Math.max(result.width, result.height)))
+  const cellPx = Math.max(4, Math.floor(targetBox / Math.max(result.width, result.height)))
   const gridW = result.width * cellPx
   const gridH = result.height * cellPx
 
@@ -313,17 +314,20 @@ function drawResultToCanvas(
     ctx.stroke()
   }
 
-  // Crisp 4-sided 1, 2, 3... coordinate ruler labels
-  const step = cellPx >= 14 * dpr ? 1 : cellPx >= 8 * dpr ? 2 : cellPx >= 4 * dpr ? 5 : 10
+  // Crisp 4-sided 1, 2, 3... coordinate ruler labels (prevent end-label overlap like "100104")
+  const step = cellPx >= 14 * dpr ? 1 : cellPx >= 8 * dpr ? 2 : cellPx >= 5 * dpr ? 5 : 10
   const fontPx = Math.max(9, Math.round(9.5 * dpr))
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
 
   for (let c = 0; c < result.width; c++) {
     const num = c + 1
-    if (num !== 1 && num % step !== 0 && num !== result.width) continue
+    const isEnd = num === result.width
+    const tooCloseToEnd = !isEnd && result.width - num < Math.max(2, step * 0.65)
+    if (tooCloseToEnd) continue
+    if (num !== 1 && num % step !== 0 && !isEnd) continue
     const cx = rulerPad + c * cellPx + cellPx / 2
-    const isMajor = num % 10 === 0
+    const isMajor = num % 10 === 0 || isEnd
     ctx.fillStyle = isMajor ? '#241B15' : '#6A5B4E'
     ctx.font = `${isMajor ? '700' : '600'} ${fontPx}px "JetBrains Mono", Consolas, monospace`
     ctx.fillText(String(num), cx, rulerPad / 2)
@@ -332,9 +336,12 @@ function drawResultToCanvas(
 
   for (let r = 0; r < result.height; r++) {
     const num = r + 1
-    if (num !== 1 && num % step !== 0 && num !== result.height) continue
+    const isEnd = num === result.height
+    const tooCloseToEnd = !isEnd && result.height - num < Math.max(2, step * 0.65)
+    if (tooCloseToEnd) continue
+    if (num !== 1 && num % step !== 0 && !isEnd) continue
     const cy = rulerPad + r * cellPx + cellPx / 2
-    const isMajor = num % 10 === 0
+    const isMajor = num % 10 === 0 || isEnd
     ctx.fillStyle = isMajor ? '#241B15' : '#6A5B4E'
     ctx.font = `${isMajor ? '700' : '600'} ${fontPx}px "JetBrains Mono", Consolas, monospace`
     ctx.fillText(String(num), rulerPad / 2, cy)
@@ -346,18 +353,18 @@ function drawResultToCanvas(
   ctx.lineWidth = Math.max(1, dpr)
   ctx.strokeRect(rulerPad, rulerPad, gridW, gridH)
 
-  // Live Watermark Preview when enabled
-  if (store.watermark.enabled && store.watermark.text.trim()) {
+  // Show Watermark only on full zoom preview (keep compact thumbnail crystal-clear for judging pixel detail!)
+  if (showWatermark && store.watermark.enabled && store.watermark.text.trim()) {
     drawWatermarkOnRect(ctx, rulerPad, rulerPad, gridW, gridH, store.watermark)
   }
 }
 
 function renderPreviewCanvas(result: ConversionResult) {
   if (previewCanvasRef.value) {
-    drawResultToCanvas(previewCanvasRef.value, result, 420, showPreviewGrid.value, true)
+    drawResultToCanvas(previewCanvasRef.value, result, 460, showPreviewGrid.value, true, false)
   }
   if (showZoomPreview.value && zoomPreviewCanvasRef.value) {
-    drawResultToCanvas(zoomPreviewCanvasRef.value, result, 720, showPreviewGrid.value, false)
+    drawResultToCanvas(zoomPreviewCanvasRef.value, result, 760, showPreviewGrid.value, false, true)
   }
 }
 

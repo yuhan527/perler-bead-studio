@@ -466,7 +466,10 @@ function drawGridAndRulers(ctx: CanvasRenderingContext2D) {
     for (let c = Math.max(0, visLeft); c < Math.min(w, visRight); c++) {
       const num = c + 1
       const isHover = hoverCell.value?.x === c
-      if (!isHover && num !== 1 && num % step !== 0 && num !== w) continue
+      const isEnd = num === w
+      const tooCloseToEnd = !isHover && !isEnd && step > 1 && w - num < Math.max(2, step * 0.65)
+      if (tooCloseToEnd) continue
+      if (!isHover && num !== 1 && num % step !== 0 && !isEnd) continue
       const cx = ox + c * cs + cs / 2
       const isMajor = num % 10 === 0
       const isFive = num % 5 === 0
@@ -493,7 +496,10 @@ function drawGridAndRulers(ctx: CanvasRenderingContext2D) {
       const num = r + 1
       const isHover = hoverCell.value?.y === r
       const isFocus = fRow === r
-      if (!isHover && !isFocus && num !== 1 && num % step !== 0 && num !== h) continue
+      const isEnd = num === h
+      const tooCloseToEnd = !isHover && !isFocus && !isEnd && step > 1 && h - num < Math.max(2, step * 0.65)
+      if (tooCloseToEnd) continue
+      if (!isHover && !isFocus && num !== 1 && num % step !== 0 && !isEnd) continue
       const cy = oy + r * cs + cs / 2
       const isMajor = num % 10 === 0
       const isFive = num % 5 === 0
