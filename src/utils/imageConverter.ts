@@ -418,6 +418,13 @@ export function convertImageToBeadGrid(
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = 'high'
 
+  // Optional horizontal / vertical mirror before sampling
+  ctx.save()
+  if (options.mirrorH || options.mirrorV) {
+    ctx.translate(options.mirrorH ? width : 0, options.mirrorV ? height : 0)
+    ctx.scale(options.mirrorH ? -1 : 1, options.mirrorV ? -1 : 1)
+  }
+
   const srcW = img.naturalWidth || img.width
   const srcH = img.naturalHeight || img.height
   const srcAspect = srcW / Math.max(1, srcH)
@@ -452,6 +459,7 @@ export function convertImageToBeadGrid(
     const stepped = progressiveDownsample(img, 0, 0, srcW, srcH, dw, dh)
     ctx.drawImage(stepped, 0, 0, stepped.width, stepped.height, dx, dy, dw, dh)
   }
+  ctx.restore()
 
   const imageData = ctx.getImageData(0, 0, width, height)
   const rawRgba = imageData.data

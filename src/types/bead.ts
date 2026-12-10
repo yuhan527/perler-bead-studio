@@ -150,6 +150,8 @@ export interface ConvertOptions {
   targetWidth: number
   targetHeight: number
   fitMode: ImageFitMode
+  mirrorH: boolean
+  mirrorV: boolean
   deltaEMetric: DeltaEMetric
   useColorLimit: boolean
   maxColors: number

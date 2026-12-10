@@ -19,6 +19,41 @@ export interface BlueprintExportConfig {
   pegboardSize: 29 | 52
   showPegboardLines?: boolean
   watermark?: WatermarkOptions
+  mirrorH?: boolean
+  mirrorV?: boolean
+}
+
+function resolveExportGrid(
+  grid: ReadonlyArray<string | null>,
+  width: number,
+  height: number,
+  mirrorH?: boolean,
+  mirrorV?: boolean
+): ReadonlyArray<string | null> {
+  if (!mirrorH && !mirrorV) return grid
+  const out = new Array<string | null>(width * height).fill(null)
+  for (let y = 0; y < height; y++) {
+    const sy = mirrorV ? height - 1 - y : y
+    for (let x = 0; x < width; x++) {
+      const sx = mirrorH ? width - 1 - x : x
+      out[y * width + x] = grid[sy * width + sx]
+    }
+  }
+  return out
+}
+
+function getMirrorLabel(mirrorH?: boolean, mirrorV?: boolean): string {
+  if (mirrorH && mirrorV) return ' · 左右+上下镜像版'
+  if (mirrorH) return ' · 左右镜像版（烫豆翻面参考）'
+  if (mirrorV) return ' · 上下镜像版'
+  return ''
+}
+
+function getMirrorSuffix(mirrorH?: boolean, mirrorV?: boolean): string {
+  if (mirrorH && mirrorV) return '_mirrorHV'
+  if (mirrorH) return '_mirrorH'
+  if (mirrorV) return '_mirrorV'
+  return ''
 }
 
 /**
@@ -739,14 +774,25 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
  */
 export async function exportFullBlueprintPng(config: BlueprintExportConfig): Promise<void> {
   const showSplitLines = config.showPegboardLines ?? false
+  const effectiveGrid = resolveExportGrid(
+    config.grid,
+    config.width,
+    config.height,
+    config.mirrorH,
+    config.mirrorV
+  )
+  const mirrorTag = getMirrorLabel(config.mirrorH, config.mirrorV)
+  const mirrorSuffix = getMirrorSuffix(config.mirrorH, config.mirrorV)
+
   const canvas = renderBlueprintCanvas({
-    title: config.title,
-    subtitle: showSplitLines
-      ? '完整高清拼豆制作图纸 · 含双向坐标尺、10格基准线、拼板分界红线与色号耗材图例'
-      : '完整高清拼豆制作图纸（不分板整图）· 含双向坐标尺、10格基准线与色号耗材图例',
+    title: `${config.title}${config.mirrorH || config.mirrorV ? ' (镜像版)' : ''}`,
+    subtitle:
+      (showSplitLines
+        ? '完整高清拼豆制作图纸 · 含双向坐标尺、10格基准线、拼板分界红线与色号统计'
+        : '完整高清拼豆制作图纸（不分板整图）· 含双向坐标尺、10格基准线与色号统计') + mirrorTag,
     fullWidth: config.width,
     fullHeight: config.height,
-    grid: config.grid,
+    grid: effectiveGrid,
     paletteSeries: config.paletteSeries,
     renderStyle: config.renderStyle,
     showCodes: config.showCodes,
@@ -761,7 +807,10 @@ export async function exportFullBlueprintPng(config: BlueprintExportConfig): Pro
   })
   const blob = await canvasToPngBlob(canvas)
   const safeName = sanitizeFilename(config.title)
-  triggerBlobDownload(blob, `${safeName}_${config.width}x${config.height}_Mard${config.paletteSeries}.png`)
+  triggerBlobDownload(
+    blob,
+    `${safeName}_${config.width}x${config.height}_Mard${config.paletteSeries}${mirrorSuffix}.png`
+  )
 }
 
 /**
@@ -771,6 +820,14 @@ export function renderTileBlueprintCanvas(
   config: BlueprintExportConfig,
   tile: TileSpec
 ): HTMLCanvasElement {
+  const effectiveGrid = resolveExportGrid(
+    config.grid,
+    config.width,
+    config.height,
+    config.mirrorH,
+    config.mirrorV
+  )
+  const mirrorTag = getMirrorLabel(config.mirrorH, config.mirrorV)
   const overlapNotes: string[] = []
   if (tile.overlapCol !== undefined) overlapNotes.push(`含接缝参考列 ${tile.overlapCol + 1}`)
   if (tile.overlapRow !== undefined) overlapNotes.push(`含接缝参考行 ${tile.overlapRow + 1}`)
@@ -780,11 +837,11 @@ export function renderTileBlueprintCanvas(
       : ' · 起始基准拼板'
 
   return renderBlueprintCanvas({
-    title: `${config.title} · 分块 ${tile.id}`,
-    subtitle: `${tile.label}${seamText}`,
+    title: `${config.title}${config.mirrorH || config.mirrorV ? ' (镜像版)' : ''} · 分块 ${tile.id}`,
+    subtitle: `${tile.label}${seamText}${mirrorTag}`,
     fullWidth: config.width,
     fullHeight: config.height,
-    grid: config.grid,
+    grid: effectiveGrid,
     paletteSeries: config.paletteSeries,
     renderStyle: config.renderStyle,
     showCodes: config.showCodes,
@@ -807,7 +864,11 @@ export async function exportSingleTilePng(
 ): Promise<void> {
   const canvas = renderTileBlueprintCanvas(config, tile)
   const blob = await canvasToPngBlob(canvas)
-  triggerBlobDownload(blob, tile.filename)
+  const mirrorSuffix = getMirrorSuffix(config.mirrorH, config.mirrorV)
+  const filename = mirrorSuffix
+    ? tile.filename.replace(/\.png$/i, `${mirrorSuffix}.png`)
+    : tile.filename
+  triggerBlobDownload(blob, filename)
 }
 
 /**
@@ -821,14 +882,23 @@ export async function exportAllTilesAsZip(
 ): Promise<void> {
   const entries: ZipFileEntry[] = []
   const safeName = sanitizeFilename(config.title)
+  const mirrorSuffix = getMirrorSuffix(config.mirrorH, config.mirrorV)
+  const mirrorTag = getMirrorLabel(config.mirrorH, config.mirrorV)
+  const effectiveGrid = resolveExportGrid(
+    config.grid,
+    config.width,
+    config.height,
+    config.mirrorH,
+    config.mirrorV
+  )
 
   if (includeFullMerged) {
     const fullCanvas = renderBlueprintCanvas({
-      title: config.title,
-      subtitle: '完整高清拼豆制作图纸（合图总览）· 含双向坐标尺、10格基准线与全套色号图例',
+      title: `${config.title}${config.mirrorH || config.mirrorV ? ' (镜像版)' : ''}`,
+      subtitle: `完整高清拼豆制作图纸（合图总览）· 含双向坐标尺、10格基准线与色号统计${mirrorTag}`,
       fullWidth: config.width,
       fullHeight: config.height,
-      grid: config.grid,
+      grid: effectiveGrid,
       paletteSeries: config.paletteSeries,
       renderStyle: config.renderStyle,
       showCodes: config.showCodes,
@@ -843,7 +913,7 @@ export async function exportAllTilesAsZip(
     })
     const fullBlob = await canvasToPngBlob(fullCanvas)
     entries.push({
-      name: `${safeName}_00_完整合图_${config.width}x${config.height}.png`,
+      name: `${safeName}_00_完整合图_${config.width}x${config.height}${mirrorSuffix}.png`,
       data: new Uint8Array(await fullBlob.arrayBuffer())
     })
   }
@@ -852,12 +922,15 @@ export async function exportAllTilesAsZip(
     const canvas = renderTileBlueprintCanvas(config, tile)
     const blob = await canvasToPngBlob(canvas)
     const bytes = new Uint8Array(await blob.arrayBuffer())
-    entries.push({ name: tile.filename, data: bytes })
+    const tileName = mirrorSuffix
+      ? tile.filename.replace(/\.png$/i, `${mirrorSuffix}.png`)
+      : tile.filename
+    entries.push({ name: tileName, data: bytes })
   }
   const zipBlob = buildZipBlob(entries)
   const suffix = includeFullMerged
-    ? `全套图纸_含合图+${tiles.length}分板.zip`
-    : `分板图纸_${tiles.length}张.zip`
+    ? `全套图纸_含合图+${tiles.length}分板${mirrorSuffix}.zip`
+    : `分板图纸_${tiles.length}张${mirrorSuffix}.zip`
   triggerBlobDownload(zipBlob, `${safeName}_${config.width}x${config.height}_${suffix}`)
 }
 
@@ -869,8 +942,11 @@ export async function exportPurePixelPng(
   width: number,
   height: number,
   grid: ReadonlyArray<string | null>,
-  pixelScale = 12
+  pixelScale = 12,
+  mirrorH = false,
+  mirrorV = false
 ): Promise<void> {
+  const effectiveGrid = resolveExportGrid(grid, width, height, mirrorH, mirrorV)
   const scale = Math.max(1, Math.min(32, Math.round(pixelScale)))
   const canvas = document.createElement('canvas')
   canvas.width = width * scale
@@ -881,7 +957,7 @@ export async function exportPurePixelPng(
   ctx.clearRect(0, 0, canvas.width, canvas.height)
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const code = grid[y * width + x]
+      const code = effectiveGrid[y * width + x]
       if (!code) continue
       const bead = getBeadByCode(code)
       if (!bead) continue
@@ -892,5 +968,6 @@ export async function exportPurePixelPng(
 
   const blob = await canvasToPngBlob(canvas)
   const safeName = sanitizeFilename(title)
-  triggerBlobDownload(blob, `${safeName}_pixel_${width}x${height}_${scale}x.png`)
+  const mirrorSuffix = getMirrorSuffix(mirrorH, mirrorV)
+  triggerBlobDownload(blob, `${safeName}_pixel_${width}x${height}_${scale}x${mirrorSuffix}.png`)
 }

@@ -34,6 +34,8 @@ const opts = reactive<ConvertOptions>({
   targetWidth: Math.min(104, store.width.value),
   targetHeight: Math.min(104, store.height.value),
   fitMode: 'contain',
+  mirrorH: false,
+  mirrorV: false,
   deltaEMetric: 'ciede2000',
   useColorLimit: true,
   maxColors: 32,
@@ -486,6 +488,26 @@ onBeforeUnmount(() => {
                   </button>
                 </div>
               </div>
+
+              <div class="mirror-row">
+                <span class="mirror-label">镜像翻转</span>
+                <button
+                  class="mini-chip"
+                  :class="{ active: opts.mirrorH }"
+                  title="左右镜像翻转（适合带文字或烫豆翻面摆豆参考）"
+                  @click="opts.mirrorH = !opts.mirrorH"
+                >
+                  <AppIcon name="flip-h" :size="12" /> 左右镜像
+                </button>
+                <button
+                  class="mini-chip"
+                  :class="{ active: opts.mirrorV }"
+                  title="上下镜像翻转"
+                  @click="opts.mirrorV = !opts.mirrorV"
+                >
+                  <AppIcon name="flip-v" :size="12" /> 上下镜像
+                </button>
+              </div>
             </div>
 
             <!-- Palette Lock & CIELAB Algorithm -->
@@ -935,6 +957,19 @@ onBeforeUnmount(() => {
   width: 62px;
   height: 28px;
   font-weight: 700;
+}
+
+.mirror-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mirror-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 600;
 }
 
 .row-between {

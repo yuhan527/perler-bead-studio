@@ -21,6 +21,8 @@ const store = useStudioStore()
 const exportRenderStyle = ref<RenderStyle>(store.viewOptions.renderStyle)
 const exportShowCodes = ref<boolean>(true)
 const exportShowSplitLines = ref<boolean>(false)
+const exportMirrorH = ref<boolean>(false)
+const exportMirrorV = ref<boolean>(false)
 const tileBoardSize = ref<29 | 52>(
   store.width.value === 58 || store.height.value === 58 ? 29 : 52
 )
@@ -44,7 +46,9 @@ function buildConfig(): BlueprintExportConfig {
     showCodes: exportShowCodes.value,
     pegboardSize: tileBoardSize.value,
     showPegboardLines: exportShowSplitLines.value,
-    watermark: { ...store.watermark }
+    watermark: { ...store.watermark },
+    mirrorH: exportMirrorH.value,
+    mirrorV: exportMirrorV.value
   }
 }
 
@@ -97,7 +101,9 @@ async function handlePurePixelExport() {
       store.width.value,
       store.height.value,
       store.grid.value,
-      purePixelScale.value
+      purePixelScale.value,
+      exportMirrorH.value,
+      exportMirrorV.value
     )
     store.showToast('纯像素透明底原图已导出 (PNG)', 'success')
   } catch (err) {
@@ -157,6 +163,19 @@ async function handlePurePixelExport() {
           <label class="opt-check">
             <input type="checkbox" v-model="exportShowCodes" />
             <span>格内锐利色号文字</span>
+          </label>
+
+          <label
+            class="opt-check"
+            title="导出左右镜像图纸，不改动原画布，适合带文字图案或烫豆翻面摆豆"
+          >
+            <input type="checkbox" v-model="exportMirrorH" />
+            <span>左右镜像导出</span>
+          </label>
+
+          <label class="opt-check" title="导出上下镜像图纸，不改动原画布">
+            <input type="checkbox" v-model="exportMirrorV" />
+            <span>上下镜像导出</span>
           </label>
 
           <div class="opt-item">
