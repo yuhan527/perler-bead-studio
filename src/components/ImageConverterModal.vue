@@ -29,23 +29,29 @@ const isDragOver = ref(false)
 const sourceUrl = ref<string | null>(null)
 const loadedImage = ref<HTMLImageElement | null>(null)
 const isPickingBg = ref(false)
+const showPreviewGrid = ref(false)
+const showZoomPreview = ref(false)
+const zoomPreviewCanvasRef = ref<HTMLCanvasElement | null>(null)
 const hollowSeeds = ref<Array<{ nx: number; ny: number }>>([])
 const lastResult = ref<ConversionResult | null>(null)
 const convertMs = ref<number>(0)
 
 const opts = reactive<ConvertOptions>({
-  targetWidth: Math.min(208, store.width.value),
-  targetHeight: Math.min(208, store.height.value),
+  targetWidth: Math.min(208, Math.max(80, store.width.value)),
+  targetHeight: Math.min(208, Math.max(80, store.height.value)),
   fitMode: 'contain',
+  cropZoom: 1,
+  cropOffsetX: 0,
+  cropOffsetY: 0,
   mirrorH: false,
   mirrorV: false,
   cartoonMode: true,
-  colorMergeDeltaE: 10,
+  colorMergeDeltaE: 5,
   deltaEMetric: 'ciede2000',
   useColorLimit: true,
-  maxColors: 16,
+  maxColors: 18,
   dithering: false,
-  ditherStrength: 65,
+  ditherStrength: 50,
   sharpen: 0,
   brightness: 0,
   contrast: 0,
@@ -98,21 +104,18 @@ function fitAspectToMax(maxEdge = 156) {
  */
 function applyCartoonFlatPreset() {
   opts.cartoonMode = true
-  opts.colorMergeDeltaE = 10
+  opts.colorMergeDeltaE = 5
   opts.useColorLimit = true
-  opts.maxColors = 14
+  opts.maxColors = 18
   opts.sharpen = 0
+  opts.contrast = 0
+  opts.saturation = 0
   opts.dithering = false
   opts.defringeEdge = true
   opts.autoTrimMargin = true
-  store.showToast('已切换「卡通纯色模式」（块面干净、合并杂色、保留黑轮廓）', 'success')
+  store.showToast('已切换「卡通纯色模式」（保护五官高光、块面纯色干净）', 'success')
 }
 
-/**
- * One-click preset optimized for photorealistic portraits / complex illustrations:
- * max 156 long-edge aspect ratio + solid pure tones + gentle sharpen +
- * soft Floyd-Steinberg dithering + generous color count.
- */
 function applyPortraitHdPreset() {
   fitAspectToMax(156)
   opts.cartoonMode = false
@@ -121,10 +124,18 @@ function applyPortraitHdPreset() {
   opts.deltaEMetric = 'ciede2000'
   opts.useColorLimit = true
   opts.maxColors = 48
+  opts.contrast = 8
+  opts.saturation = 10
   opts.sharpen = 35
   opts.dithering = true
-  opts.ditherStrength = 55
-  store.showToast('已应用人像超清方案（156格按比例 + 锐化 + 柔和抖动）', 'success')
+  opts.ditherStrength = 50
+  store.showToast('已应用人像超清方案（156格 + 微对比锐化 + 柔和抖动）', 'success')
+}
+
+function resetCropZoom() {
+  opts.cropZoom = 1
+  opts.cropOffsetX = 0
+  opts.cropOffsetY = 0
 }
 
 function clampTargetSize() {
@@ -152,6 +163,7 @@ function loadFile(file: File) {
   img.onload = () => {
     loadedImage.value = img
     hollowSeeds.value = []
+    resetCropZoom()
     // Auto-detect dominant outer edge color so remaining borders show clean empty grid only
     const detected = detectBorderBgColor(img)
     opts.bgColor = detected.color
@@ -159,25 +171,35 @@ function loadFile(file: File) {
     opts.removeBg = !detected.hasTransparentBorder
     opts.bgEdgeOnly = true
 
-    // Auto-detect flat cartoon vs continuous photo so cartoons come out clean & solid immediately!
+    // Auto-detect flat cartoon vs continuous photo & pick a crisp default size if canvas is tiny
     const isCartoon = detectIsCartoonImage(img)
+    const curMax = Math.max(opts.targetWidth, opts.targetHeight)
     if (isCartoon) {
+      if (curMax < 80) fitAspectToMax(80)
       opts.cartoonMode = true
-      opts.colorMergeDeltaE = 10
+      opts.colorMergeDeltaE = 5
       opts.useColorLimit = true
-      opts.maxColors = 14
+      opts.maxColors = 18
       opts.sharpen = 0
+      opts.contrast = 0
+      opts.saturation = 0
       opts.dithering = false
-      store.showToast('已识别为卡通纯色图，自动启用「卡通纯色模式」减少杂色', 'info')
+      store.showToast('已识别为卡通纯色图，自动启用「卡通纯色模式」', 'info')
     } else {
+      if (curMax < 104) fitAspectToMax(104)
       opts.cartoonMode = false
-      opts.colorMergeDeltaE = 3
+      opts.colorMergeDeltaE = 0
       opts.useColorLimit = true
-      opts.maxColors = 36
-      opts.sharpen = 20
-      opts.dithering = false
+      opts.maxColors = 44
+      opts.contrast = 8
+      opts.saturation = 10
+      opts.sharpen = 30
+      opts.dithering = true
+      opts.ditherStrength = 48
+      store.showToast('已识别为照片/渐变图，自动启用 104 格高清清晰化参数', 'info')
     }
 
+    showPreviewGrid.value = Math.max(opts.targetWidth, opts.targetHeight) <= 52
     runConversionNow()
   }
   img.src = url
@@ -210,19 +232,21 @@ function onSourceImageClick(e: MouseEvent) {
   store.showToast(`已吸取背景色 ${bgHex.value} 并启用纯色去背`, 'info')
 }
 
-function renderPreviewCanvas(result: ConversionResult) {
-  const canvas = previewCanvasRef.value
-  if (!canvas) return
-  // Render at high crisp internal resolution (Retina-friendly)
+function drawResultToCanvas(
+  canvas: HTMLCanvasElement,
+  result: ConversionResult,
+  targetBoxCss: number,
+  drawGrid: boolean
+) {
   const dpr = Math.min(2, window.devicePixelRatio || 1)
-  const targetBox = Math.round(340 * dpr)
-  const cellPx = Math.max(4, Math.floor(targetBox / Math.max(result.width, result.height)))
+  const targetBox = Math.round(targetBoxCss * dpr)
+  const cellPx = Math.max(3, Math.floor(targetBox / Math.max(result.width, result.height)))
   canvas.width = result.width * cellPx
   canvas.height = result.height * cellPx
   const ctx = canvas.getContext('2d')
   if (!ctx) return
 
-  // Pure white background for empty outer cells so only clean gridlines appear
+  // Pure white background for empty outer cells
   ctx.fillStyle = '#FFFFFF'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
 
@@ -232,46 +256,56 @@ function renderPreviewCanvas(result: ConversionResult) {
       if (!code) continue
       const bead = getBeadByCode(code)
       if (!bead) continue
-      ctx.fillStyle = bead.hex
+      ctx.fillStyle = bead.effectType === '透明' ? '#E4F0F7' : bead.hex
       ctx.fillRect(x * cellPx, y * cellPx, cellPx, cellPx)
     }
   }
 
-  // Crisp 1-cell grid lines across the entire board (including empty outer margin)
-  ctx.strokeStyle = 'rgba(72, 60, 50, 0.22)'
-  ctx.lineWidth = 1
-  ctx.beginPath()
-  for (let x = 0; x <= result.width; x++) {
-    const px = x * cellPx + 0.5
-    ctx.moveTo(px, 0)
-    ctx.lineTo(px, canvas.height)
-  }
-  for (let y = 0; y <= result.height; y++) {
-    const py = y * cellPx + 0.5
-    ctx.moveTo(0, py)
-    ctx.lineTo(canvas.width, py)
-  }
-  ctx.stroke()
+  // Only draw gridlines when explicitly toggled ON (prevents dark screen-door mesh muddying dense previews!)
+  if (drawGrid && cellPx >= 5) {
+    ctx.strokeStyle = 'rgba(72, 60, 50, 0.16)'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    for (let x = 0; x <= result.width; x++) {
+      const px = x * cellPx + 0.5
+      ctx.moveTo(px, 0)
+      ctx.lineTo(px, canvas.height)
+    }
+    for (let y = 0; y <= result.height; y++) {
+      const py = y * cellPx + 0.5
+      ctx.moveTo(0, py)
+      ctx.lineTo(canvas.width, py)
+    }
+    ctx.stroke()
 
-  // 10-cell major reference lines
-  ctx.strokeStyle = 'rgba(42, 32, 24, 0.58)'
-  ctx.lineWidth = 1.5
-  ctx.beginPath()
-  for (let x = 10; x < result.width; x += 10) {
-    const px = x * cellPx + 0.5
-    ctx.moveTo(px, 0)
-    ctx.lineTo(px, canvas.height)
+    ctx.strokeStyle = 'rgba(42, 32, 24, 0.36)'
+    ctx.lineWidth = 1.2
+    ctx.beginPath()
+    for (let x = 10; x < result.width; x += 10) {
+      const px = x * cellPx + 0.5
+      ctx.moveTo(px, 0)
+      ctx.lineTo(px, canvas.height)
+    }
+    for (let y = 10; y < result.height; y += 10) {
+      const py = y * cellPx + 0.5
+      ctx.moveTo(0, py)
+      ctx.lineTo(canvas.width, py)
+    }
+    ctx.stroke()
   }
-  for (let y = 10; y < result.height; y += 10) {
-    const py = y * cellPx + 0.5
-    ctx.moveTo(0, py)
-    ctx.lineTo(canvas.width, py)
-  }
-  ctx.stroke()
 
   // Live Watermark Preview when enabled
   if (store.watermark.enabled && store.watermark.text.trim()) {
     drawWatermarkOnRect(ctx, 0, 0, canvas.width, canvas.height, store.watermark)
+  }
+}
+
+function renderPreviewCanvas(result: ConversionResult) {
+  if (previewCanvasRef.value) {
+    drawResultToCanvas(previewCanvasRef.value, result, 420, showPreviewGrid.value)
+  }
+  if (showZoomPreview.value && zoomPreviewCanvasRef.value) {
+    drawResultToCanvas(zoomPreviewCanvasRef.value, result, 720, showPreviewGrid.value)
   }
 }
 
@@ -358,9 +392,13 @@ watch(
 )
 
 watch(
-  () => ({ ...store.watermark }),
+  [() => ({ ...store.watermark }), showPreviewGrid, showZoomPreview],
   () => {
-    if (lastResult.value) renderPreviewCanvas(lastResult.value)
+    if (lastResult.value) {
+      setTimeout(() => {
+        if (lastResult.value) renderPreviewCanvas(lastResult.value)
+      }, 0)
+    }
   },
   { deep: true }
 )
@@ -536,14 +574,26 @@ onBeforeUnmount(() => {
 
               <div class="preview-card">
                 <div class="preview-card-head">
-                  <span>拼豆预览（点击内部封闭区可直接抠镂空）</span>
+                  <span>拼豆预览（点封闭区可抠空）</span>
                   <div class="preview-head-right">
+                    <button
+                      class="link-btn"
+                      @click="showPreviewGrid = !showPreviewGrid"
+                    >
+                      {{ showPreviewGrid ? '藏网格' : '看网格' }}
+                    </button>
+                    <button
+                      class="link-btn"
+                      @click="showZoomPreview = true"
+                    >
+                      大图看
+                    </button>
                     <button
                       v-if="hollowSeeds.length > 0"
                       class="link-btn"
                       @click="undoLastHollow"
                     >
-                      撤销抠空({{ hollowSeeds.length }})
+                      撤销({{ hollowSeeds.length }})
                     </button>
                     <button
                       v-if="hollowSeeds.length > 1"
@@ -661,6 +711,33 @@ onBeforeUnmount(() => {
                   <AppIcon name="flip-v" :size="12" /> 上下镜像
                 </button>
               </div>
+
+              <!-- Subject Zoom & Framing Crop -->
+              <div class="crop-zoom-box">
+                <div class="slider-row">
+                  <span>局部放大</span>
+                  <input
+                    type="range"
+                    min="1"
+                    max="2.8"
+                    step="0.05"
+                    v-model.number="opts.cropZoom"
+                  />
+                  <span class="mono val">{{ Math.round(opts.cropZoom * 100) }}%</span>
+                </div>
+                <template v-if="opts.cropZoom > 1.02">
+                  <div class="slider-row">
+                    <span>左右移框</span>
+                    <input type="range" min="-50" max="50" v-model.number="opts.cropOffsetX" />
+                    <span class="mono val">{{ opts.cropOffsetX }}</span>
+                  </div>
+                  <div class="slider-row">
+                    <span>上下移框</span>
+                    <input type="range" min="-50" max="50" v-model.number="opts.cropOffsetY" />
+                    <button class="link-btn" style="text-align: right" @click="resetCropZoom">还原</button>
+                  </div>
+                </template>
+              </div>
             </div>
 
             <!-- Palette Lock & CIELAB Algorithm -->
@@ -712,7 +789,7 @@ onBeforeUnmount(() => {
               </label>
               <div class="slider-row">
                 <span>相似色合并</span>
-                <input type="range" min="0" max="20" step="1" v-model.number="opts.colorMergeDeltaE" />
+                <input type="range" min="0" max="16" step="1" v-model.number="opts.colorMergeDeltaE" />
                 <span class="mono val">ΔE {{ opts.colorMergeDeltaE }}</span>
               </div>
               <label class="ctrl-check">
@@ -861,7 +938,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="modal-footer">
-        <span class="footer-tip">提示：可直接导出普通/镜像整图，或导入画布精修。</span>
+        <span class="footer-tip">提示：觉得脸部不够清楚时，可调大「局部放大」聚焦主体或选用 156/208 格。</span>
         <button class="studio-btn" @click="emit('close')">取消</button>
         <button
           class="studio-btn sage"
@@ -885,6 +962,32 @@ onBeforeUnmount(() => {
         >
           导入到工作台画布
         </button>
+      </div>
+    </div>
+
+    <!-- Fullscreen Crisp Zoom Preview Lightbox -->
+    <div
+      v-if="showZoomPreview && lastResult"
+      class="zoom-lightbox"
+      @click.self="showZoomPreview = false"
+    >
+      <div class="zoom-lightbox-card studio-card">
+        <div class="zoom-lightbox-head">
+          <strong class="mono">
+            高清大图预览 · {{ lastResult.width }}×{{ lastResult.height }} · {{ lastResult.totalBeads }} 颗 / {{ lastResult.uniqueColors }} 色
+          </strong>
+          <div class="preview-head-right">
+            <button class="studio-btn small" @click="showPreviewGrid = !showPreviewGrid">
+              {{ showPreviewGrid ? '隐藏网格线' : '显示网格线' }}
+            </button>
+            <button class="studio-btn small primary" @click="showZoomPreview = false">
+              关闭大图
+            </button>
+          </div>
+        </div>
+        <div class="zoom-lightbox-body">
+          <canvas ref="zoomPreviewCanvasRef" class="zoom-canvas" />
+        </div>
       </div>
     </div>
   </div>
@@ -1158,6 +1261,62 @@ onBeforeUnmount(() => {
   font-size: 11px;
   color: var(--text-muted);
   font-weight: 600;
+}
+
+.crop-zoom-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.zoom-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(20, 15, 10, 0.72);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.zoom-lightbox-card {
+  max-width: 92vw;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.zoom-lightbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-card-soft);
+  font-size: 12.5px;
+}
+
+.zoom-lightbox-body {
+  padding: 16px;
+  background: var(--bg-canvas-stage);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+}
+
+.zoom-canvas {
+  max-width: 82vw;
+  max-height: 76vh;
+  image-rendering: pixelated;
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.2);
 }
 
 .row-between {

@@ -293,8 +293,14 @@ function selectReducedPalette(
       if (distSq < minDists[i]) {
         minDists[i] = distSq
       }
-      // Weight by sqrt(count) so minor accent details still have a voice without noise dominating
-      const score = minDists[i] * Math.sqrt(weighted[i].count)
+      // Boost perceptual importance of vivid accents & dark/light details (eyes, lips, catchlights)
+      // so small facial features are never swallowed by large flat background/body regions!
+      const chroma = Math.hypot(lab[1], lab[2])
+      const accentBoost =
+        1 +
+        Math.min(1.2, chroma / 55) +
+        (lab[0] < 22 || lab[0] > 92 ? 0.65 : 0)
+      const score = minDists[i] * Math.pow(weighted[i].count, 0.35) * accentBoost
       if (score > bestScore) {
         bestScore = score
         bestItemIdx = i
@@ -548,7 +554,10 @@ function highResMaskAndDownsample(
 
           if (buckets) {
             const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
-            if (luma < 84) {
+            const rgbChroma = Math.max(r, g, b) - Math.min(r, g, b)
+            // Only treat genuine low-chroma dark line-art ink as cartoon outline
+            // (so rich dark green leaves / dark brown fur never get muddied into outline!)
+            if (luma < 64 && rgbChroma < 46) {
               darkPx++
               darkR += r
               darkG += g
@@ -612,7 +621,8 @@ function highResMaskAndDownsample(
 
 /**
  * Merges visually near-identical minor bead colors into dominant bead colors
- * so flat cartoon areas stay pure instead of splitting into 3-5 mottled shades.
+ * while strictly protecting small high-contrast facial details (dark pupils/outlines,
+ * pure highlights, and distinct saturated accent hues like eyes, blush, and lips).
  */
 function consolidateSimilarColors(
   grid: Array<string | null>,
@@ -633,12 +643,20 @@ function consolidateSimilarColors(
   const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1])
   const primaries: BeadColor[] = []
   const remap = new Map<string, string>()
-  const minorCutoff = Math.max(5, Math.round(totalBeads * 0.005))
+  const minorCutoff = Math.max(3, Math.round(totalBeads * 0.0025))
 
   for (const [code, count] of sorted) {
     const bead = getBeadByCode(code)
     if (!bead) continue
-    const threshold = count <= minorCutoff ? mergeDeltaE * 1.45 : mergeDeltaE
+    const [L, a, b] = bead.lab
+    const chroma = Math.hypot(a, b)
+    // Protect critical focal details (eyes/outlines L<20, catchlights L>94, vivid accents)
+    const isProtectedDetail = L < 20 || L > 94 || chroma > 32
+    const threshold = isProtectedDetail
+      ? mergeDeltaE * 0.55
+      : count <= minorCutoff
+      ? mergeDeltaE * 1.15
+      : mergeDeltaE
 
     let bestTarget: BeadColor | null = null
     let bestDist = Infinity
@@ -701,9 +719,27 @@ export function convertImageToBeadGrid(
 
   const fullW = img.naturalWidth || img.width
   const fullH = img.naturalHeight || img.height
-  const crop = options.autoTrimMargin
+  const baseCrop = options.autoTrimMargin
     ? computeTrimmedSourceRect(img, options.removeBg, options.bgColor, options.bgTolerance)
     : { sx: 0, sy: 0, sw: fullW, sh: fullH }
+
+  // Apply interactive subject zoom & pan crop (1.0x ~ 3.0x) so users can frame faces/details closely!
+  const zoom = Math.max(1, Math.min(3, options.cropZoom || 1))
+  let crop = baseCrop
+  if (zoom > 1.001) {
+    const zw = baseCrop.sw / zoom
+    const zh = baseCrop.sh / zoom
+    const maxShiftX = (baseCrop.sw - zw) / 2
+    const maxShiftY = (baseCrop.sh - zh) / 2
+    const shiftX = ((options.cropOffsetX || 0) / 50) * maxShiftX
+    const shiftY = ((options.cropOffsetY || 0) / 50) * maxShiftY
+    crop = {
+      sx: Math.max(0, Math.min(fullW - zw, baseCrop.sx + maxShiftX + shiftX)),
+      sy: Math.max(0, Math.min(fullH - zh, baseCrop.sy + maxShiftY + shiftY)),
+      sw: zw,
+      sh: zh
+    }
+  }
 
   const srcAspect = crop.sw / Math.max(1, crop.sh)
   const dstAspect = width / Math.max(1, height)

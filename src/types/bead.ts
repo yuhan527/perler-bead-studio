@@ -152,10 +152,13 @@ export interface ConvertOptions {
   targetWidth: number
   targetHeight: number
   fitMode: ImageFitMode
+  cropZoom: number // 1.0 ~ 3.0 zoom into subject for sharper facial detail
+  cropOffsetX: number // -50 ~ 50 (%)
+  cropOffsetY: number // -50 ~ 50 (%)
   mirrorH: boolean
   mirrorV: boolean
   cartoonMode: boolean
-  colorMergeDeltaE: number // 0 ~ 20: merge minor visually-similar bead colors into dominant colors
+  colorMergeDeltaE: number // 0 ~ 16: merge minor visually-similar bead colors into dominant colors
   deltaEMetric: DeltaEMetric
   useColorLimit: boolean
   maxColors: number
