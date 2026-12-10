@@ -99,6 +99,7 @@ function onPickSwatch(code: string) {
   store.selectColor(code)
   if (
     store.activeTool.value === 'eraser' ||
+    store.activeTool.value === 'magic-eraser' ||
     store.activeTool.value === 'eyedropper' ||
     store.activeTool.value === 'hand'
   ) {

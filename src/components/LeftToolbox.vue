@@ -13,11 +13,12 @@ const tools: Array<{
   id: ToolType
   label: string
   shortcut: string
-  icon: 'brush' | 'eraser' | 'bucket' | 'eyedropper' | 'hand'
+  icon: 'brush' | 'eraser' | 'bucket' | 'sparkle' | 'eyedropper' | 'hand'
 }> = [
   { id: 'brush', label: '画笔', shortcut: 'B', icon: 'brush' },
   { id: 'eraser', label: '橡皮', shortcut: 'E', icon: 'eraser' },
   { id: 'bucket', label: '填充', shortcut: 'G', icon: 'bucket' },
+  { id: 'magic-eraser', label: '镂空清空', shortcut: 'W', icon: 'sparkle' },
   { id: 'eyedropper', label: '吸管', shortcut: 'I', icon: 'eyedropper' },
   { id: 'hand', label: '浏览防误触', shortcut: 'H', icon: 'hand' }
 ]
@@ -70,8 +71,12 @@ const symmetryOptions: Array<{ id: SymmetryMode; label: string }> = [
           v-for="t in tools"
           :key="t.id"
           class="tool-btn"
-          :class="{ active: store.activeTool.value === t.id, 'span-2': t.id === 'hand' }"
-          :title="`${t.label} (${t.shortcut})`"
+          :class="{ active: store.activeTool.value === t.id }"
+          :title="
+            t.id === 'magic-eraser'
+              ? '镂空清空 (W)：点击任意封闭白色/同色镂空区域，一键清空为空白网格'
+              : `${t.label} (${t.shortcut})`
+          "
           @click="store.activeTool.value = t.id"
         >
           <AppIcon :name="t.icon" :size="16" />

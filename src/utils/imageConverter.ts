@@ -59,7 +59,8 @@ function buildEmptyMask(
   removeBg: boolean,
   bgColor: readonly [number, number, number],
   bgTolerance: number,
-  bgEdgeOnly: boolean
+  bgEdgeOnly: boolean,
+  defringeEdge: boolean
 ): Uint8Array {
   const total = width * height
   const empty = new Uint8Array(total)
@@ -87,54 +88,145 @@ function buildEmptyMask(
         empty[i] = 1
       }
     }
-    return empty
-  }
+  } else {
+    // Edge-connected BFS flood fill: starts from all 4 border edges (including pixels adjacent to transparent borders)
+    const visited = new Uint8Array(total)
+    const queue = new Int32Array(total)
+    let head = 0
+    let tail = 0
 
-  // Edge-connected BFS flood fill: starts from all 4 border edges (including pixels adjacent to transparent borders)
-  const visited = new Uint8Array(total)
-  const queue = new Int32Array(total)
-  let head = 0
-  let tail = 0
+    const enqueueIfMatch = (idx: number) => {
+      if (visited[idx]) return
+      if (isBgMatch(idx)) {
+        visited[idx] = 1
+        empty[idx] = 1
+        queue[tail++] = idx
+      }
+    }
 
-  const enqueueIfMatch = (idx: number) => {
-    if (visited[idx]) return
-    if (isBgMatch(idx)) {
-      visited[idx] = 1
-      empty[idx] = 1
-      queue[tail++] = idx
+    // Seed top & bottom rows
+    for (let x = 0; x < width; x++) {
+      enqueueIfMatch(x)
+      enqueueIfMatch((height - 1) * width + x)
+    }
+    // Seed left & right columns
+    for (let y = 0; y < height; y++) {
+      enqueueIfMatch(y * width)
+      enqueueIfMatch(y * width + (width - 1))
+    }
+    // Also seed transparent pixels so Contain-mode margins propagate cleanly into solid borders
+    for (let i = 0; i < total; i++) {
+      if (empty[i] === 1 && !visited[i]) {
+        visited[i] = 1
+        queue[tail++] = i
+      }
+    }
+
+    while (head < tail) {
+      const idx = queue[head++]
+      const x = idx % width
+      const y = (idx - x) / width
+
+      if (x > 0) enqueueIfMatch(idx - 1)
+      if (x + 1 < width) enqueueIfMatch(idx + 1)
+      if (y > 0) enqueueIfMatch(idx - width)
+      if (y + 1 < height) enqueueIfMatch(idx + width)
     }
   }
 
-  // Seed top & bottom rows
-  for (let x = 0; x < width; x++) {
-    enqueueIfMatch(x)
-    enqueueIfMatch((height - 1) * width + x)
-  }
-  // Seed left & right columns
-  for (let y = 0; y < height; y++) {
-    enqueueIfMatch(y * width)
-    enqueueIfMatch(y * width + (width - 1))
-  }
-  // Also seed transparent pixels so Contain-mode margins propagate cleanly into solid borders
-  for (let i = 0; i < total; i++) {
-    if (empty[i] === 1 && !visited[i]) {
-      visited[i] = 1
-      queue[tail++] = i
+  // Step 2: Optional 1-pixel anti-aliasing halo cleanup (边缘去灰边/去白边)
+  // Strips semi-blended fringe beads touching empty background without eroding crisp subject interiors.
+  if (defringeEdge) {
+    const fringeThresh = Math.min(195, bgTolerance * 2.25 + 26)
+    const toStrip: number[] = []
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = y * width + x
+        if (empty[idx] === 1) continue
+        const touchesEmpty =
+          (x > 0 && empty[idx - 1] === 1) ||
+          (x + 1 < width && empty[idx + 1] === 1) ||
+          (y > 0 && empty[idx - width] === 1) ||
+          (y + 1 < height && empty[idx + width] === 1)
+        if (!touchesEmpty) continue
+
+        const off = idx * 4
+        const dist = rgbDistance([rgba[off], rgba[off + 1], rgba[off + 2]], bgColor)
+        if (dist <= fringeThresh) {
+          toStrip.push(idx)
+        }
+      }
     }
-  }
-
-  while (head < tail) {
-    const idx = queue[head++]
-    const x = idx % width
-    const y = (idx - x) / width
-
-    if (x > 0) enqueueIfMatch(idx - 1)
-    if (x + 1 < width) enqueueIfMatch(idx + 1)
-    if (y > 0) enqueueIfMatch(idx - width)
-    if (y + 1 < height) enqueueIfMatch(idx + width)
+    for (let i = 0; i < toStrip.length; i++) {
+      empty[toStrip[i]] = 1
+    }
   }
 
   return empty
+}
+
+/**
+ * Finds a tight bounding box around the foreground subject by scanning a lightweight
+ * proxy copy of the source image, eliminating wasted blank margins before pixelating.
+ */
+function computeTrimmedSourceRect(
+  img: HTMLImageElement,
+  removeBg: boolean,
+  bgColor: readonly [number, number, number],
+  bgTolerance: number
+): { sx: number; sy: number; sw: number; sh: number } {
+  const srcW = img.naturalWidth || img.width
+  const srcH = img.naturalHeight || img.height
+  const maxProxy = 240
+  const scale = Math.min(1, maxProxy / Math.max(srcW, srcH))
+  const pw = Math.max(8, Math.round(srcW * scale))
+  const ph = Math.max(8, Math.round(srcH * scale))
+
+  const canvas = document.createElement('canvas')
+  canvas.width = pw
+  canvas.height = ph
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) return { sx: 0, sy: 0, sw: srcW, sh: srcH }
+
+  ctx.clearRect(0, 0, pw, ph)
+  ctx.drawImage(img, 0, 0, pw, ph)
+  const rgba = ctx.getImageData(0, 0, pw, ph).data
+
+  const empty = buildEmptyMask(rgba, pw, ph, removeBg, bgColor, bgTolerance, true, false)
+
+  let minX = pw
+  let minY = ph
+  let maxX = -1
+  let maxY = -1
+  for (let y = 0; y < ph; y++) {
+    for (let x = 0; x < pw; x++) {
+      if (empty[y * pw + x] === 0) {
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+      }
+    }
+  }
+
+  if (maxX <= minX || maxY <= minY) {
+    return { sx: 0, sy: 0, sw: srcW, sh: srcH }
+  }
+
+  // Keep a small 1.5% breathing margin so subject borders never touch the grid rim harshly
+  const padX = Math.max(1, Math.round((maxX - minX) * 0.015))
+  const padY = Math.max(1, Math.round((maxY - minY) * 0.015))
+  const x0 = Math.max(0, minX - padX)
+  const y0 = Math.max(0, minY - padY)
+  const x1 = Math.min(pw - 1, maxX + padX)
+  const y1 = Math.min(ph - 1, maxY + padY)
+
+  return {
+    sx: (x0 / pw) * srcW,
+    sy: (y0 / ph) * srcH,
+    sw: ((x1 - x0 + 1) / pw) * srcW,
+    sh: ((y1 - y0 + 1) / ph) * srcH
+  }
 }
 
 /**
@@ -425,22 +517,26 @@ export function convertImageToBeadGrid(
     ctx.scale(options.mirrorH ? -1 : 1, options.mirrorV ? -1 : 1)
   }
 
-  const srcW = img.naturalWidth || img.width
-  const srcH = img.naturalHeight || img.height
-  const srcAspect = srcW / Math.max(1, srcH)
+  const fullW = img.naturalWidth || img.width
+  const fullH = img.naturalHeight || img.height
+  const crop = options.autoTrimMargin
+    ? computeTrimmedSourceRect(img, options.removeBg, options.bgColor, options.bgTolerance)
+    : { sx: 0, sy: 0, sw: fullW, sh: fullH }
+
+  const srcAspect = crop.sw / Math.max(1, crop.sh)
   const dstAspect = width / Math.max(1, height)
 
   if (options.fitMode === 'cover') {
-    let sx = 0
-    let sy = 0
-    let sw = srcW
-    let sh = srcH
+    let sx = crop.sx
+    let sy = crop.sy
+    let sw = crop.sw
+    let sh = crop.sh
     if (srcAspect > dstAspect) {
-      sw = srcH * dstAspect
-      sx = (srcW - sw) / 2
+      sw = crop.sh * dstAspect
+      sx = crop.sx + (crop.sw - sw) / 2
     } else {
-      sh = srcW / dstAspect
-      sy = (srcH - sh) / 2
+      sh = crop.sw / dstAspect
+      sy = crop.sy + (crop.sh - sh) / 2
     }
     const stepped = progressiveDownsample(img, sx, sy, sw, sh, width, height)
     ctx.drawImage(stepped, 0, 0, stepped.width, stepped.height, 0, 0, width, height)
@@ -456,7 +552,7 @@ export function convertImageToBeadGrid(
       dw = Math.max(1, Math.round(height * srcAspect))
       dx = Math.floor((width - dw) / 2)
     }
-    const stepped = progressiveDownsample(img, 0, 0, srcW, srcH, dw, dh)
+    const stepped = progressiveDownsample(img, crop.sx, crop.sy, crop.sw, crop.sh, dw, dh)
     ctx.drawImage(stepped, 0, 0, stepped.width, stepped.height, dx, dy, dw, dh)
   }
   ctx.restore()
@@ -473,7 +569,8 @@ export function convertImageToBeadGrid(
     options.removeBg,
     options.bgColor,
     options.bgTolerance,
-    options.bgEdgeOnly
+    options.bgEdgeOnly,
+    options.defringeEdge
   )
 
   // Floating-point RGB working buffer for preprocessing + optional sharpen + Floyd-Steinberg diffusion

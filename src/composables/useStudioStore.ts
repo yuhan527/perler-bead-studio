@@ -451,6 +451,15 @@ function createStudioStore() {
     }
   }
 
+  function magicEraseAt(x: number, y: number) {
+    const seeds = getSymmetricPoints(x, y, width.value, height.value, symmetryMode.value)
+    const deltas = floodFillBFS(grid.value, width.value, height.value, seeds, null)
+    if (deltas.length > 0) {
+      applyDeltas(deltas, `区域清空镂空 (${deltas.length} 格)`)
+      showToast(`已一键清空 ${deltas.length} 格镂空区域（可随时撤销）`, 'success')
+    }
+  }
+
   // ==================== Canvas Transforms & Denoise ====================
   function shiftCanvas(dx: number, dy: number) {
     const deltas = computeShiftDeltas(grid.value, width.value, height.value, dx, dy)
@@ -767,6 +776,7 @@ function createStudioStore() {
     selectColor,
     setPaletteSeries,
     bucketFillAt,
+    magicEraseAt,
     shiftCanvas,
     flipHorizontal,
     flipVertical,

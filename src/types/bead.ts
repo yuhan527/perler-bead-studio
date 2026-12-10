@@ -50,7 +50,7 @@ export interface BeadColor extends RawBeadColor {
   textColor: '#111111' | '#FFFFFF'
 }
 
-export type ToolType = 'brush' | 'eraser' | 'bucket' | 'eyedropper' | 'hand'
+export type ToolType = 'brush' | 'eraser' | 'bucket' | 'magic-eraser' | 'eyedropper' | 'hand'
 
 export type SymmetryMode = 'none' | 'horizontal' | 'vertical' | 'quad'
 
@@ -167,6 +167,8 @@ export interface ConvertOptions {
   bgColor: [number, number, number]
   bgTolerance: number // 0 ~ 180
   bgEdgeOnly: boolean
+  defringeEdge: boolean
+  autoTrimMargin: boolean
   paletteSeries: PaletteSeries
   excludeSpecialEffects: boolean
 }

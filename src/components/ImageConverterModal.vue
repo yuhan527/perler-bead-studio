@@ -49,6 +49,8 @@ const opts = reactive<ConvertOptions>({
   bgColor: [255, 255, 255],
   bgTolerance: 42,
   bgEdgeOnly: true,
+  defringeEdge: true,
+  autoTrimMargin: true,
   paletteSeries: store.paletteSeries.value,
   excludeSpecialEffects: store.excludeSpecialEffects.value
 })
@@ -620,7 +622,15 @@ onBeforeUnmount(() => {
                   <input type="checkbox" v-model="opts.bgEdgeOnly" />
                   <span>仅从外围边缘去除（保护主体内部同色区域）</span>
                 </label>
+                <label class="ctrl-check">
+                  <input type="checkbox" v-model="opts.defringeEdge" />
+                  <span>自动清理边缘灰边/白边（去除抗锯齿杂色外圈）</span>
+                </label>
               </template>
+              <label class="ctrl-check">
+                <input type="checkbox" v-model="opts.autoTrimMargin" />
+                <span>自动紧贴主体裁掉原图多余白边（画面更饱满清晰）</span>
+              </label>
             </div>
 
             <!-- Watermark Quick Settings -->

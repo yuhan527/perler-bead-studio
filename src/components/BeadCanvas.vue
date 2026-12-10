@@ -961,6 +961,11 @@ function onPointerDown(e: PointerEvent) {
     return
   }
 
+  if (tool === 'magic-eraser') {
+    store.magicEraseAt(cell.x, cell.y)
+    return
+  }
+
   // Brush or Eraser
   isDrawing = true
   activeStrokeMode = tool === 'eraser' ? 'eraser' : 'brush'
@@ -1102,6 +1107,8 @@ function onKeyDown(e: KeyboardEvent) {
     store.activeTool.value = 'eraser'
   } else if (e.key.toLowerCase() === 'g') {
     store.activeTool.value = 'bucket'
+  } else if (e.key.toLowerCase() === 'w') {
+    store.activeTool.value = 'magic-eraser'
   } else if (e.key.toLowerCase() === 'i') {
     store.activeTool.value = 'eyedropper'
   } else if (e.key.toLowerCase() === 'h') {
