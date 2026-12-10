@@ -90,12 +90,11 @@ function fitAspectToMax(maxEdge = 156) {
 
 /**
  * One-click preset optimized for photorealistic portraits / complex illustrations:
- * max 156 long-edge aspect ratio + 291 solid tones (includes skin gradients G22-G27) +
- * gentle sharpen + soft Floyd-Steinberg dithering + generous color count.
+ * max 156 long-edge aspect ratio + solid pure tones + gentle sharpen +
+ * soft Floyd-Steinberg dithering + generous color count.
  */
 function applyPortraitHdPreset() {
   fitAspectToMax(156)
-  opts.paletteSeries = '291'
   opts.excludeSpecialEffects = true
   opts.deltaEMetric = 'ciede2000'
   opts.useColorLimit = true
@@ -103,7 +102,7 @@ function applyPortraitHdPreset() {
   opts.sharpen = 35
   opts.dithering = true
   opts.ditherStrength = 55
-  store.showToast('已应用人像超清方案（156格按比例 + 扩展肤色 + 锐化 + 柔和抖动）', 'success')
+  store.showToast('已应用人像超清方案（156格按比例 + 锐化 + 柔和抖动）', 'success')
 }
 
 function clampTargetSize() {
