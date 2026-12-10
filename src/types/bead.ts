@@ -154,6 +154,8 @@ export interface ConvertOptions {
   fitMode: ImageFitMode
   mirrorH: boolean
   mirrorV: boolean
+  cartoonMode: boolean
+  colorMergeDeltaE: number // 0 ~ 20: merge minor visually-similar bead colors into dominant colors
   deltaEMetric: DeltaEMetric
   useColorLimit: boolean
   maxColors: number

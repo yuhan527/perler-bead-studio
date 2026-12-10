@@ -7,6 +7,7 @@ import { rgbToHex } from '../utils/colorScience'
 import {
   convertImageToBeadGrid,
   detectBorderBgColor,
+  detectIsCartoonImage,
   sampleImageColorAt,
   type ConversionResult
 } from '../utils/imageConverter'
@@ -38,12 +39,14 @@ const opts = reactive<ConvertOptions>({
   fitMode: 'contain',
   mirrorH: false,
   mirrorV: false,
+  cartoonMode: true,
+  colorMergeDeltaE: 10,
   deltaEMetric: 'ciede2000',
   useColorLimit: true,
-  maxColors: 32,
+  maxColors: 16,
   dithering: false,
   ditherStrength: 65,
-  sharpen: 25,
+  sharpen: 0,
   brightness: 0,
   contrast: 0,
   saturation: 0,
@@ -89,12 +92,31 @@ function fitAspectToMax(maxEdge = 156) {
 }
 
 /**
+ * One-click preset for flat-color cartoons / anime / Q-version stickers:
+ * dominant-color block pooling (zero muddy anti-aliased edge colors) +
+ * similar-color consolidation + automatic isolated-noise cleanup + zero dithering.
+ */
+function applyCartoonFlatPreset() {
+  opts.cartoonMode = true
+  opts.colorMergeDeltaE = 10
+  opts.useColorLimit = true
+  opts.maxColors = 14
+  opts.sharpen = 0
+  opts.dithering = false
+  opts.defringeEdge = true
+  opts.autoTrimMargin = true
+  store.showToast('已切换「卡通纯色模式」（块面干净、合并杂色、保留黑轮廓）', 'success')
+}
+
+/**
  * One-click preset optimized for photorealistic portraits / complex illustrations:
  * max 156 long-edge aspect ratio + solid pure tones + gentle sharpen +
  * soft Floyd-Steinberg dithering + generous color count.
  */
 function applyPortraitHdPreset() {
   fitAspectToMax(156)
+  opts.cartoonMode = false
+  opts.colorMergeDeltaE = 0
   opts.excludeSpecialEffects = true
   opts.deltaEMetric = 'ciede2000'
   opts.useColorLimit = true
@@ -136,6 +158,26 @@ function loadFile(file: File) {
     // If PNG already has transparent borders, Alpha=0 already leaves borders empty without over-erasing
     opts.removeBg = !detected.hasTransparentBorder
     opts.bgEdgeOnly = true
+
+    // Auto-detect flat cartoon vs continuous photo so cartoons come out clean & solid immediately!
+    const isCartoon = detectIsCartoonImage(img)
+    if (isCartoon) {
+      opts.cartoonMode = true
+      opts.colorMergeDeltaE = 10
+      opts.useColorLimit = true
+      opts.maxColors = 14
+      opts.sharpen = 0
+      opts.dithering = false
+      store.showToast('已识别为卡通纯色图，自动启用「卡通纯色模式」减少杂色', 'info')
+    } else {
+      opts.cartoonMode = false
+      opts.colorMergeDeltaE = 3
+      opts.useColorLimit = true
+      opts.maxColors = 36
+      opts.sharpen = 20
+      opts.dithering = false
+    }
+
     runConversionNow()
   }
   img.src = url
@@ -414,24 +456,33 @@ onBeforeUnmount(() => {
           <div class="quick-actions">
             <button
               class="mini-chip"
+              :class="{ active: opts.cartoonMode }"
+              title="专为卡通/动漫/贴纸优化：众数保边采样 + 相似色合并 + 去杂点，块面纯色不花"
+              @click="applyCartoonFlatPreset"
+            >
+              <AppIcon name="sparkle" :size="11" /> 卡通纯色模式
+            </button>
+            <button
+              class="mini-chip"
+              :class="{ active: !opts.cartoonMode }"
+              title="156格按比例 + 锐化 + 柔和抖动，适合真人照片与渐变插画"
+              @click="applyPortraitHdPreset"
+            >
+              人像照片模式
+            </button>
+            <button
+              class="mini-chip"
               title="按原图长宽比铺满 156 格（3×3 大板超清）"
               @click="fitAspectToMax(156)"
             >
-              原图比例 156 格
+              156 格
             </button>
             <button
               class="mini-chip"
               title="按原图长宽比铺满最大 208 格（4×4 大板巨幅）"
               @click="fitAspectToMax(208)"
             >
-              巨幅 208 格
-            </button>
-            <button
-              class="mini-chip active"
-              title="156格按比例 + 291扩展肤色 + 锐化 + 柔和抖动"
-              @click="applyPortraitHdPreset"
-            >
-              <AppIcon name="sparkle" :size="11" /> 一键人像超清
+              208 格
             </button>
           </div>
         </div>
@@ -643,12 +694,21 @@ onBeforeUnmount(() => {
               </label>
             </div>
 
-            <!-- Color Limit & Dithering -->
+            <!-- Color Limit, Purity Consolidation & Dithering -->
             <div class="ctrl-box">
-              <div class="ctrl-title">色数精简 (K-Means++ 聚类) 与抖动</div>
+              <div class="ctrl-title">纯色块面合并 (去杂色) 与抖动</div>
+              <label class="ctrl-check">
+                <input type="checkbox" v-model="opts.cartoonMode" />
+                <span>卡通纯色采样（保留黑轮廓、消除边缘混合杂色与孤立杂点）</span>
+              </label>
+              <div class="slider-row">
+                <span>相似色合并</span>
+                <input type="range" min="0" max="20" step="1" v-model.number="opts.colorMergeDeltaE" />
+                <span class="mono val">ΔE {{ opts.colorMergeDeltaE }}</span>
+              </div>
               <label class="ctrl-check">
                 <input type="checkbox" v-model="opts.useColorLimit" />
-                <span>启用最大用色数精简</span>
+                <span>启用最大用色数上限</span>
                 <strong v-if="opts.useColorLimit" class="mono accent-val">{{ opts.maxColors }} 色</strong>
               </label>
               <input
@@ -662,7 +722,7 @@ onBeforeUnmount(() => {
               />
               <label class="ctrl-check" style="margin-top: 4px">
                 <input type="checkbox" v-model="opts.dithering" />
-                <span>Floyd-Steinberg 误差扩散抖动（增强人像肤色与光影过渡）</span>
+                <span>Floyd-Steinberg 误差扩散抖动（仅推荐照片，卡通请保持关闭）</span>
               </label>
               <div v-if="opts.dithering" class="slider-row">
                 <span>抖动强度</span>

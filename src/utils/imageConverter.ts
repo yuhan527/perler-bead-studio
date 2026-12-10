@@ -1,5 +1,6 @@
 import type { BeadColor, ConvertOptions, DeltaEMetric } from '../types/bead'
-import { getActivePalette } from '../data/beadPalette'
+import { getActivePalette, getBeadByCode } from '../data/beadPalette'
+import { computeDenoiseDeltas } from './drawingAlgorithms'
 import {
   BeadColorMatcher,
   clampByte,
@@ -486,9 +487,183 @@ function applyUnsharpMask(
 }
 
 /**
+ * Mode-based dominant-color block pooling for flat-color cartoons / vector art / stickers.
+ * Unlike bilinear downsampling (which blends black outlines with neighboring fills into dozens
+ * of muddy intermediate colors), this samples the dominant quantized color cluster per cell
+ * while preserving crisp dark line art (>= 26% dark stroke coverage).
+ */
+function dominantBlockDownsample(
+  img: HTMLImageElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  dstW: number,
+  dstH: number
+): HTMLCanvasElement {
+  const maxWorkEdge = 900
+  const idealScale = Math.max(2, Math.min(8, Math.floor(Math.max(sw / dstW, sh / dstH))))
+  const scale = Math.max(
+    2,
+    Math.min(idealScale, Math.floor(maxWorkEdge / Math.max(dstW, dstH)))
+  )
+  const workW = Math.max(dstW, dstW * scale)
+  const workH = Math.max(dstH, dstH * scale)
+
+  const srcCanvas = document.createElement('canvas')
+  srcCanvas.width = workW
+  srcCanvas.height = workH
+  const sctx = srcCanvas.getContext('2d', { willReadFrequently: true })!
+  sctx.clearRect(0, 0, workW, workH)
+  sctx.imageSmoothingEnabled = true
+  sctx.imageSmoothingQuality = 'high'
+  sctx.drawImage(img, sx, sy, sw, sh, 0, 0, workW, workH)
+
+  const srcData = sctx.getImageData(0, 0, workW, workH).data
+  const outCanvas = document.createElement('canvas')
+  outCanvas.width = dstW
+  outCanvas.height = dstH
+  const octx = outCanvas.getContext('2d', { willReadFrequently: true })!
+  const outImg = octx.createImageData(dstW, dstH)
+  const outData = outImg.data
+
+  for (let dy = 0; dy < dstH; dy++) {
+    const y0 = Math.floor((dy * workH) / dstH)
+    const y1 = Math.max(y0 + 1, Math.floor(((dy + 1) * workH) / dstH))
+    for (let dx = 0; dx < dstW; dx++) {
+      const x0 = Math.floor((dx * workW) / dstW)
+      const x1 = Math.max(x0 + 1, Math.floor(((dx + 1) * workW) / dstW))
+
+      let totalPx = 0
+      let opaquePx = 0
+      let darkPx = 0
+      let darkR = 0
+      let darkG = 0
+      let darkB = 0
+      const buckets = new Map<number, { count: number; sumR: number; sumG: number; sumB: number }>()
+
+      for (let py = y0; py < y1; py++) {
+        for (let px = x0; px < x1; px++) {
+          totalPx++
+          const off = (py * workW + px) * 4
+          if (srcData[off + 3] < 128) continue
+          opaquePx++
+          const r = srcData[off]
+          const g = srcData[off + 1]
+          const b = srcData[off + 2]
+          const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+          if (luma < 68) {
+            darkPx++
+            darkR += r
+            darkG += g
+            darkB += b
+          }
+          const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)
+          const entry = buckets.get(key)
+          if (entry) {
+            entry.count++
+            entry.sumR += r
+            entry.sumG += g
+            entry.sumB += b
+          } else {
+            buckets.set(key, { count: 1, sumR: r, sumG: g, sumB: b })
+          }
+        }
+      }
+
+      const oOff = (dy * dstW + dx) * 4
+      if (opaquePx < totalPx * 0.45) {
+        outData[oOff + 3] = 0
+        continue
+      }
+
+      // Preserve crisp cartoon outlines (eyes, whiskers, mouth, contours)
+      if (darkPx >= Math.max(1, opaquePx * 0.26)) {
+        outData[oOff] = Math.round(darkR / darkPx)
+        outData[oOff + 1] = Math.round(darkG / darkPx)
+        outData[oOff + 2] = Math.round(darkB / darkPx)
+        outData[oOff + 3] = 255
+        continue
+      }
+
+      let best: { count: number; sumR: number; sumG: number; sumB: number } | null = null
+      for (const b of buckets.values()) {
+        if (!best || b.count > best.count) best = b
+      }
+      if (best) {
+        outData[oOff] = Math.round(best.sumR / best.count)
+        outData[oOff + 1] = Math.round(best.sumG / best.count)
+        outData[oOff + 2] = Math.round(best.sumB / best.count)
+        outData[oOff + 3] = 255
+      }
+    }
+  }
+
+  octx.putImageData(outImg, 0, 0)
+  return outCanvas
+}
+
+/**
+ * Merges visually near-identical minor bead colors into dominant bead colors
+ * so flat cartoon areas stay pure instead of splitting into 3-5 mottled shades.
+ */
+function consolidateSimilarColors(
+  grid: Array<string | null>,
+  mergeDeltaE: number,
+  metric: DeltaEMetric
+): void {
+  if (mergeDeltaE <= 0) return
+  const counts = new Map<string, number>()
+  let totalBeads = 0
+  for (let i = 0; i < grid.length; i++) {
+    const c = grid[i]
+    if (!c) continue
+    counts.set(c, (counts.get(c) ?? 0) + 1)
+    totalBeads++
+  }
+  if (counts.size <= 1) return
+
+  const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1])
+  const primaries: BeadColor[] = []
+  const remap = new Map<string, string>()
+  const minorCutoff = Math.max(5, Math.round(totalBeads * 0.005))
+
+  for (const [code, count] of sorted) {
+    const bead = getBeadByCode(code)
+    if (!bead) continue
+    const threshold = count <= minorCutoff ? mergeDeltaE * 1.45 : mergeDeltaE
+
+    let bestTarget: BeadColor | null = null
+    let bestDist = Infinity
+    for (const p of primaries) {
+      const d = computeDeltaE(bead.lab, p.lab, metric)
+      if (d <= threshold && d < bestDist) {
+        bestDist = d
+        bestTarget = p
+      }
+    }
+
+    if (bestTarget) {
+      remap.set(code, bestTarget.code)
+    } else {
+      primaries.push(bead)
+    }
+  }
+
+  if (remap.size === 0) return
+  for (let i = 0; i < grid.length; i++) {
+    const c = grid[i]
+    if (c && remap.has(c)) {
+      grid[i] = remap.get(c)!
+    }
+  }
+}
+
+/**
  * Converts an HTMLImageElement into a pixel-accurate Perler Bead blueprint grid
- * using progressive downsampling, optional unsharp mask, CIELAB (CIEDE2000 / CIE76),
- * K-Means++ color limit, smart background removal, and Floyd-Steinberg dithering.
+ * using either Cartoon Flat-Color Mode (dominant block pooling + outline preservation +
+ * color consolidation + denoise) or Photo Mode (progressive downsampling + unsharp mask +
+ * Floyd-Steinberg dithering).
  */
 export function convertImageToBeadGrid(
   img: HTMLImageElement,
@@ -526,6 +701,8 @@ export function convertImageToBeadGrid(
   const srcAspect = crop.sw / Math.max(1, crop.sh)
   const dstAspect = width / Math.max(1, height)
 
+  const downsampleFn = options.cartoonMode ? dominantBlockDownsample : progressiveDownsample
+
   if (options.fitMode === 'cover') {
     let sx = crop.sx
     let sy = crop.sy
@@ -538,7 +715,8 @@ export function convertImageToBeadGrid(
       sh = crop.sw / dstAspect
       sy = crop.sy + (crop.sh - sh) / 2
     }
-    const stepped = progressiveDownsample(img, sx, sy, sw, sh, width, height)
+    const stepped = downsampleFn(img, sx, sy, sw, sh, width, height)
+    ctx.imageSmoothingEnabled = !options.cartoonMode
     ctx.drawImage(stepped, 0, 0, stepped.width, stepped.height, 0, 0, width, height)
   } else {
     let dx = 0
@@ -552,7 +730,8 @@ export function convertImageToBeadGrid(
       dw = Math.max(1, Math.round(height * srcAspect))
       dx = Math.floor((width - dw) / 2)
     }
-    const stepped = progressiveDownsample(img, crop.sx, crop.sy, crop.sw, crop.sh, dw, dh)
+    const stepped = downsampleFn(img, crop.sx, crop.sy, crop.sw, crop.sh, dw, dh)
+    ctx.imageSmoothingEnabled = !options.cartoonMode
     ctx.drawImage(stepped, 0, 0, stepped.width, stepped.height, dx, dy, dw, dh)
   }
   ctx.restore()
@@ -628,8 +807,6 @@ export function convertImageToBeadGrid(
 
   const matcher = new BeadColorMatcher(candidates, options.deltaEMetric)
   const grid = new Array<string | null>(total).fill(null)
-  const uniqueSet = new Set<string>()
-  let totalBeads = 0
   const ditherFactor = Math.max(0, Math.min(1, (options.ditherStrength ?? 75) / 100))
 
   for (let y = 0; y < height; y++) {
@@ -646,8 +823,6 @@ export function convertImageToBeadGrid(
 
       const matched = matcher.matchRgb(oldR, oldG, oldB)
       grid[idx] = matched.code
-      uniqueSet.add(matched.code)
-      totalBeads++
 
       if (options.dithering && ditherFactor > 0) {
         const errR = (oldR - matched.rgb[0]) * ditherFactor
@@ -671,13 +846,69 @@ export function convertImageToBeadGrid(
     }
   }
 
+  // Post-pass 1: Consolidate visually similar shades into clean dominant flat colors
+  if (options.colorMergeDeltaE > 0) {
+    consolidateSimilarColors(grid, options.colorMergeDeltaE, options.deltaEMetric)
+  }
+
+  // Post-pass 2: In Cartoon Flat-Color Mode, clean up isolated single-bead speckles automatically
+  if (options.cartoonMode) {
+    const { deltas } = computeDenoiseDeltas(grid, width, height)
+    for (let i = 0; i < deltas.length; i++) {
+      grid[deltas[i].index] = deltas[i].next
+    }
+  }
+
+  // Recount exact final stats after consolidation/denoise
+  const finalUnique = new Set<string>()
+  let finalTotal = 0
+  for (let i = 0; i < grid.length; i++) {
+    const c = grid[i]
+    if (c !== null) {
+      finalTotal++
+      finalUnique.add(c)
+    }
+  }
+
   return {
     grid,
     width,
     height,
-    totalBeads,
-    uniqueColors: uniqueSet.size
+    totalBeads: finalTotal,
+    uniqueColors: finalUnique.size
   }
+}
+
+/**
+ * Lightweight classifier that detects whether an uploaded image is flat-color
+ * cartoon/vector/sticker art vs a continuous-tone photograph.
+ */
+export function detectIsCartoonImage(img: HTMLImageElement): boolean {
+  const size = 96
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) return false
+  ctx.drawImage(img, 0, 0, size, size)
+  const data = ctx.getImageData(0, 0, size, size).data
+
+  let pairs = 0
+  let flatPairs = 0
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x + 1 < size; x++) {
+      const o1 = (y * size + x) * 4
+      const o2 = o1 + 4
+      if (data[o1 + 3] < 128 || data[o2 + 3] < 128) continue
+      pairs++
+      const diff =
+        Math.abs(data[o1] - data[o2]) +
+        Math.abs(data[o1 + 1] - data[o2 + 1]) +
+        Math.abs(data[o1 + 2] - data[o2 + 2])
+      if (diff <= 14) flatPairs++
+    }
+  }
+  return pairs > 0 && flatPairs / pairs >= 0.72
 }
 
 /**
