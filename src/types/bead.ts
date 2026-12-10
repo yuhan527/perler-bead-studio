@@ -64,6 +64,18 @@ export type ResizeStrategy = 'clear' | 'keep-center'
 
 export type BomSortMode = 'count-desc' | 'code-asc'
 
+export type WatermarkMode = 'tile' | 'corner' | 'center'
+
+export type WatermarkSize = 'sm' | 'md' | 'lg'
+
+export interface WatermarkOptions {
+  enabled: boolean
+  text: string
+  mode: WatermarkMode
+  opacity: number // 0.05 ~ 0.45
+  size: WatermarkSize
+}
+
 export interface CellDelta {
   index: number
   prev: string | null
@@ -117,6 +129,7 @@ export interface StudioDraftV1 {
   completedCodes: string[]
   recentCodes: string[]
   viewOptions: ViewOptions
+  watermark?: WatermarkOptions
   theme: ThemeMode
   updatedAt: number
 }

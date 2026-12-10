@@ -598,3 +598,80 @@ export function sampleImageColorAt(
   const data = ctx.getImageData(0, 0, 1, 1).data
   return [data[0], data[1], data[2]]
 }
+
+/**
+ * Automatically detects the most frequent opaque color along the 4 outer edges
+ * of an uploaded image (quantized into 16-level buckets for robustness against JPEG noise).
+ * Returns `{ color, hasTransparentBorder }` so the UI can cleanly leave outer margins empty.
+ */
+export function detectBorderBgColor(img: HTMLImageElement): {
+  color: [number, number, number]
+  hasTransparentBorder: boolean
+} {
+  const sampleSize = 64
+  const canvas = document.createElement('canvas')
+  canvas.width = sampleSize
+  canvas.height = sampleSize
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) return { color: [255, 255, 255], hasTransparentBorder: false }
+
+  ctx.clearRect(0, 0, sampleSize, sampleSize)
+  ctx.drawImage(img, 0, 0, sampleSize, sampleSize)
+  const data = ctx.getImageData(0, 0, sampleSize, sampleSize).data
+
+  const buckets = new Map<number, { count: number; sumR: number; sumG: number; sumB: number }>()
+  let totalEdge = 0
+  let transparentEdge = 0
+
+  const visit = (x: number, y: number) => {
+    totalEdge++
+    const off = (y * sampleSize + x) * 4
+    const a = data[off + 3]
+    if (a < 128) {
+      transparentEdge++
+      return
+    }
+    const r = data[off]
+    const g = data[off + 1]
+    const b = data[off + 2]
+    const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)
+    const entry = buckets.get(key)
+    if (entry) {
+      entry.count++
+      entry.sumR += r
+      entry.sumG += g
+      entry.sumB += b
+    } else {
+      buckets.set(key, { count: 1, sumR: r, sumG: g, sumB: b })
+    }
+  }
+
+  for (let i = 0; i < sampleSize; i++) {
+    visit(i, 0)
+    visit(i, sampleSize - 1)
+    if (i > 0 && i < sampleSize - 1) {
+      visit(0, i)
+      visit(sampleSize - 1, i)
+    }
+  }
+
+  const hasTransparentBorder = transparentEdge > totalEdge * 0.2
+  let best: { count: number; sumR: number; sumG: number; sumB: number } | null = null
+  for (const b of buckets.values()) {
+    if (!best || b.count > best.count) {
+      best = b
+    }
+  }
+
+  if (!best) {
+    return { color: [255, 255, 255], hasTransparentBorder }
+  }
+  return {
+    color: [
+      Math.round(best.sumR / best.count),
+      Math.round(best.sumG / best.count),
+      Math.round(best.sumB / best.count)
+    ],
+    hasTransparentBorder
+  }
+}

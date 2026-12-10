@@ -3,7 +3,8 @@ import type {
   ProjectFileV1,
   StudioDraftV1,
   ThemeMode,
-  ViewOptions
+  ViewOptions,
+  WatermarkOptions
 } from '../types/bead'
 import { BEAD_COLOR_MAP } from '../data/beadPalette'
 
@@ -143,6 +144,16 @@ export function defaultViewOptions(): ViewOptions {
     showRulers: true,
     showCodes: true,
     renderStyle: 'flat'
+  }
+}
+
+export function defaultWatermarkOptions(): WatermarkOptions {
+  return {
+    enabled: false,
+    text: '',
+    mode: 'tile',
+    opacity: 0.16,
+    size: 'md'
   }
 }
 

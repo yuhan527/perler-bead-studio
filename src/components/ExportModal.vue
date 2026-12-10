@@ -43,7 +43,8 @@ function buildConfig(): BlueprintExportConfig {
     renderStyle: exportRenderStyle.value,
     showCodes: exportShowCodes.value,
     pegboardSize: tileBoardSize.value,
-    showPegboardLines: exportShowSplitLines.value
+    showPegboardLines: exportShowSplitLines.value,
+    watermark: { ...store.watermark }
   }
 }
 
@@ -173,6 +174,79 @@ async function handlePurePixelExport() {
               >
                 29×29 小板
               </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Watermark Settings Bar -->
+        <div class="watermark-card">
+          <div class="wm-head">
+            <label class="opt-check">
+              <input type="checkbox" v-model="store.watermark.enabled" />
+              <span>添加图纸水印（防盗图 / 署名，整图与分板同步生效）</span>
+            </label>
+            <div v-if="store.watermark.enabled" class="pill-toggle">
+              <button
+                :class="{ active: store.watermark.mode === 'tile' }"
+                @click="store.watermark.mode = 'tile'"
+              >
+                全图斜铺
+              </button>
+              <button
+                :class="{ active: store.watermark.mode === 'corner' }"
+                @click="store.watermark.mode = 'corner'"
+              >
+                右下署名
+              </button>
+              <button
+                :class="{ active: store.watermark.mode === 'center' }"
+                @click="store.watermark.mode = 'center'"
+              >
+                居中大字
+              </button>
+            </div>
+          </div>
+
+          <div v-if="store.watermark.enabled" class="wm-body">
+            <input
+              v-model="store.watermark.text"
+              class="studio-input wm-text-input"
+              type="text"
+              maxlength="40"
+              placeholder="输入水印文字（如：@你的昵称 · 原创拼豆图纸）"
+            />
+            <div class="wm-controls">
+              <div class="wm-opacity">
+                <span>透明度</span>
+                <input
+                  type="range"
+                  min="0.06"
+                  max="0.45"
+                  step="0.02"
+                  v-model.number="store.watermark.opacity"
+                />
+                <span class="mono">{{ Math.round(store.watermark.opacity * 100) }}%</span>
+              </div>
+              <div class="pill-toggle">
+                <button
+                  :class="{ active: store.watermark.size === 'sm' }"
+                  @click="store.watermark.size = 'sm'"
+                >
+                  小字
+                </button>
+                <button
+                  :class="{ active: store.watermark.size === 'md' }"
+                  @click="store.watermark.size = 'md'"
+                >
+                  中字
+                </button>
+                <button
+                  :class="{ active: store.watermark.size === 'lg' }"
+                  @click="store.watermark.size = 'lg'"
+                >
+                  大字
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -366,6 +440,56 @@ async function handlePurePixelExport() {
 
 .opt-check input {
   accent-color: var(--accent);
+}
+
+.watermark-card {
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: var(--bg-card-soft);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.wm-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wm-text-input {
+  width: 100%;
+  font-weight: 600;
+}
+
+.wm-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wm-opacity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.wm-opacity input {
+  width: 120px;
 }
 
 .export-card {

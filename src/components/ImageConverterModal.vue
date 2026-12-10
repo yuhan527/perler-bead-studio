@@ -6,10 +6,11 @@ import { useStudioStore } from '../composables/useStudioStore'
 import { rgbToHex } from '../utils/colorScience'
 import {
   convertImageToBeadGrid,
+  detectBorderBgColor,
   sampleImageColorAt,
   type ConversionResult
 } from '../utils/imageConverter'
-import { exportFullBlueprintPng } from '../utils/blueprintExporter'
+import { drawWatermarkOnRect, exportFullBlueprintPng } from '../utils/blueprintExporter'
 import AppIcon from './AppIcon.vue'
 
 const emit = defineEmits<{
@@ -32,7 +33,7 @@ const convertMs = ref<number>(0)
 const opts = reactive<ConvertOptions>({
   targetWidth: Math.min(104, store.width.value),
   targetHeight: Math.min(104, store.height.value),
-  fitMode: 'cover',
+  fitMode: 'contain',
   deltaEMetric: 'ciede2000',
   useColorLimit: true,
   maxColors: 32,
@@ -42,9 +43,9 @@ const opts = reactive<ConvertOptions>({
   brightness: 0,
   contrast: 0,
   saturation: 0,
-  removeBg: false,
+  removeBg: true,
   bgColor: [255, 255, 255],
-  bgTolerance: 36,
+  bgTolerance: 42,
   bgEdgeOnly: true,
   paletteSeries: store.paletteSeries.value,
   excludeSpecialEffects: store.excludeSpecialEffects.value
@@ -123,8 +124,12 @@ function loadFile(file: File) {
   const img = new Image()
   img.onload = () => {
     loadedImage.value = img
-    // Auto-sample top-left corner as initial candidate solid background color
-    opts.bgColor = sampleImageColorAt(img, 0.01, 0.01)
+    // Auto-detect dominant outer edge color so remaining borders show clean empty grid only
+    const detected = detectBorderBgColor(img)
+    opts.bgColor = detected.color
+    // If PNG already has transparent borders, Alpha=0 already leaves borders empty without over-erasing
+    opts.removeBg = !detected.hasTransparentBorder
+    opts.bgEdgeOnly = true
     runConversionNow()
   }
   img.src = url
@@ -169,15 +174,9 @@ function renderPreviewCanvas(result: ConversionResult) {
   const ctx = canvas.getContext('2d')
   if (!ctx) return
 
-  // Checkerboard background for transparent/empty bead cells
-  const chk = Math.max(4, Math.floor(cellPx / 2))
-  for (let py = 0; py < canvas.height; py += chk) {
-    for (let px = 0; px < canvas.width; px += chk) {
-      const dark = ((Math.floor(px / chk) + Math.floor(py / chk)) & 1) === 1
-      ctx.fillStyle = dark ? '#E2DBD0' : '#F8F4ED'
-      ctx.fillRect(px, py, chk, chk)
-    }
-  }
+  // Pure white background for empty outer cells so only clean gridlines appear
+  ctx.fillStyle = '#FFFFFF'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
 
   for (let y = 0; y < result.height; y++) {
     for (let x = 0; x < result.width; x++) {
@@ -190,22 +189,41 @@ function renderPreviewCanvas(result: ConversionResult) {
     }
   }
 
-  // Subtle pixel grid when cellPx >= 6
-  if (cellPx >= 6) {
-    ctx.strokeStyle = 'rgba(40, 30, 20, 0.14)'
-    ctx.lineWidth = 1
-    ctx.beginPath()
-    for (let x = 0; x <= result.width; x++) {
-      const px = x * cellPx + 0.5
-      ctx.moveTo(px, 0)
-      ctx.lineTo(px, canvas.height)
-    }
-    for (let y = 0; y <= result.height; y++) {
-      const py = y * cellPx + 0.5
-      ctx.moveTo(0, py)
-      ctx.lineTo(canvas.width, py)
-    }
-    ctx.stroke()
+  // Crisp 1-cell grid lines across the entire board (including empty outer margin)
+  ctx.strokeStyle = 'rgba(72, 60, 50, 0.22)'
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  for (let x = 0; x <= result.width; x++) {
+    const px = x * cellPx + 0.5
+    ctx.moveTo(px, 0)
+    ctx.lineTo(px, canvas.height)
+  }
+  for (let y = 0; y <= result.height; y++) {
+    const py = y * cellPx + 0.5
+    ctx.moveTo(0, py)
+    ctx.lineTo(canvas.width, py)
+  }
+  ctx.stroke()
+
+  // 10-cell major reference lines
+  ctx.strokeStyle = 'rgba(42, 32, 24, 0.58)'
+  ctx.lineWidth = 1.5
+  ctx.beginPath()
+  for (let x = 10; x < result.width; x += 10) {
+    const px = x * cellPx + 0.5
+    ctx.moveTo(px, 0)
+    ctx.lineTo(px, canvas.height)
+  }
+  for (let y = 10; y < result.height; y += 10) {
+    const py = y * cellPx + 0.5
+    ctx.moveTo(0, py)
+    ctx.lineTo(canvas.width, py)
+  }
+  ctx.stroke()
+
+  // Live Watermark Preview when enabled
+  if (store.watermark.enabled && store.watermark.text.trim()) {
+    drawWatermarkOnRect(ctx, 0, 0, canvas.width, canvas.height, store.watermark)
   }
 }
 
@@ -236,6 +254,14 @@ watch(
   { deep: true }
 )
 
+watch(
+  () => ({ ...store.watermark }),
+  () => {
+    if (lastResult.value) renderPreviewCanvas(lastResult.value)
+  },
+  { deep: true }
+)
+
 function resetColorAdjust() {
   opts.brightness = 0
   opts.contrast = 0
@@ -258,7 +284,8 @@ async function handleDirectExportPng() {
       renderStyle: store.viewOptions.renderStyle,
       showCodes: true,
       pegboardSize: store.viewOptions.pegboardSize,
-      showPegboardLines: false
+      showPegboardLines: false,
+      watermark: { ...store.watermark }
     })
     store.showToast('已直接导出不分板超清完整图纸 (PNG)', 'success')
   } catch (err) {
@@ -531,10 +558,10 @@ onBeforeUnmount(() => {
 
             <!-- Background Removal -->
             <div class="ctrl-box">
-              <div class="ctrl-title">智能去背景（Alpha透明 + 纯色背景吸管）</div>
+              <div class="ctrl-title">边缘留白（剩余外围只显示网格，不填色不占豆）</div>
               <label class="ctrl-check">
                 <input type="checkbox" v-model="opts.removeBg" />
-                <span>去除纯色背景</span>
+                <span>自动去除边缘背景色（留空白网格）</span>
                 <span class="bg-swatch" :style="{ backgroundColor: bgHex }" />
                 <span class="mono" style="font-size: 11px">{{ bgHex }}</span>
                 <button
@@ -550,14 +577,63 @@ onBeforeUnmount(() => {
 
               <template v-if="opts.removeBg">
                 <div class="slider-row">
-                  <span>RGB 容差阈值</span>
+                  <span>去背容差</span>
                   <input type="range" min="0" max="160" v-model.number="opts.bgTolerance" />
                   <span class="mono val">{{ opts.bgTolerance }}</span>
                 </div>
                 <label class="ctrl-check">
                   <input type="checkbox" v-model="opts.bgEdgeOnly" />
-                  <span>仅从边缘连通区域去除（防止误删图案内部同色）</span>
+                  <span>仅从外围边缘去除（保护主体内部同色区域）</span>
                 </label>
+              </template>
+            </div>
+
+            <!-- Watermark Quick Settings -->
+            <div class="ctrl-box">
+              <div class="ctrl-title">图纸水印（实时预览 + 导出自动叠加）</div>
+              <label class="ctrl-check">
+                <input type="checkbox" v-model="store.watermark.enabled" />
+                <span>开启自定义水印</span>
+                <div v-if="store.watermark.enabled" class="pill-toggle" style="margin-left: auto">
+                  <button
+                    :class="{ active: store.watermark.mode === 'tile' }"
+                    @click.prevent="store.watermark.mode = 'tile'"
+                  >
+                    斜铺
+                  </button>
+                  <button
+                    :class="{ active: store.watermark.mode === 'corner' }"
+                    @click.prevent="store.watermark.mode = 'corner'"
+                  >
+                    右下角
+                  </button>
+                  <button
+                    :class="{ active: store.watermark.mode === 'center' }"
+                    @click.prevent="store.watermark.mode = 'center'"
+                  >
+                    居中
+                  </button>
+                </div>
+              </label>
+              <template v-if="store.watermark.enabled">
+                <input
+                  v-model="store.watermark.text"
+                  class="studio-input"
+                  type="text"
+                  maxlength="40"
+                  placeholder="输入水印文字（如：@你的昵称 · 禁盗图）"
+                />
+                <div class="slider-row">
+                  <span>水印透明度</span>
+                  <input
+                    type="range"
+                    min="0.06"
+                    max="0.45"
+                    step="0.02"
+                    v-model.number="store.watermark.opacity"
+                  />
+                  <span class="mono val">{{ Math.round(store.watermark.opacity * 100) }}%</span>
+                </div>
               </template>
             </div>
 

@@ -1,4 +1,10 @@
-import type { BeadColor, PaletteSeries, RenderStyle, TileSpec } from '../types/bead'
+import type {
+  BeadColor,
+  PaletteSeries,
+  RenderStyle,
+  TileSpec,
+  WatermarkOptions
+} from '../types/bead'
 import { compareBeadCodes, getBeadByCode } from '../data/beadPalette'
 import { buildZipBlob, type ZipFileEntry } from './zipBuilder'
 
@@ -12,6 +18,93 @@ export interface BlueprintExportConfig {
   showCodes: boolean
   pegboardSize: 29 | 52
   showPegboardLines?: boolean
+  watermark?: WatermarkOptions
+}
+
+/**
+ * Shared crisp watermark renderer used by both the live Canvas preview and Ultra-HD PNG exports.
+ * Supports tiled anti-theft diagonal pattern, centered diagonal stamp, and bottom-right signature.
+ */
+export function drawWatermarkOnRect(
+  ctx: CanvasRenderingContext2D,
+  rectX: number,
+  rectY: number,
+  rectW: number,
+  rectH: number,
+  watermark?: WatermarkOptions
+): void {
+  if (!watermark || !watermark.enabled) return
+  const text = watermark.text.trim()
+  if (!text) return
+
+  const opacity = Math.max(0.05, Math.min(0.6, watermark.opacity ?? 0.16))
+  const baseUnit = Math.max(180, Math.min(rectW, rectH))
+  const sizeRatio =
+    watermark.size === 'sm' ? 0.032 : watermark.size === 'lg' ? 0.062 : 0.045
+  const fontSize = Math.max(14, Math.min(72, Math.round(baseUnit * sizeRatio)))
+
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(rectX, rectY, rectW, rectH)
+  ctx.clip()
+
+  ctx.font = `700 ${fontSize}px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+
+  // Subtle light stroke + dark fill so watermark stays legible over both light & dark beads
+  const fillStyle = `rgba(36, 28, 22, ${opacity.toFixed(3)})`
+  const strokeStyle = `rgba(255, 255, 255, ${(opacity * 0.85).toFixed(3)})`
+
+  if (watermark.mode === 'corner') {
+    const cornerSize = Math.max(13, Math.round(fontSize * 0.72))
+    ctx.font = `700 ${cornerSize}px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif`
+    ctx.textAlign = 'right'
+    ctx.textBaseline = 'bottom'
+    const padX = Math.max(12, Math.round(cornerSize * 0.75))
+    const padY = Math.max(10, Math.round(cornerSize * 0.6))
+    const tx = rectX + rectW - padX
+    const ty = rectY + rectH - padY
+    ctx.lineWidth = Math.max(2, cornerSize * 0.14)
+    ctx.strokeStyle = `rgba(255, 255, 255, ${Math.min(0.85, opacity * 2.2).toFixed(3)})`
+    ctx.fillStyle = `rgba(42, 32, 24, ${Math.min(0.9, opacity * 2.2).toFixed(3)})`
+    ctx.strokeText(text, tx, ty)
+    ctx.fillText(text, tx, ty)
+  } else if (watermark.mode === 'center') {
+    const bigSize = Math.max(20, Math.round(fontSize * 1.45))
+    ctx.font = `800 ${bigSize}px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif`
+    ctx.translate(rectX + rectW / 2, rectY + rectH / 2)
+    ctx.rotate(-24 * (Math.PI / 180))
+    ctx.lineWidth = Math.max(2, bigSize * 0.08)
+    ctx.strokeStyle = strokeStyle
+    ctx.fillStyle = fillStyle
+    ctx.strokeText(text, 0, 0)
+    ctx.fillText(text, 0, 0)
+  } else {
+    // Tiled diagonal anti-theft pattern
+    const measured = Math.max(fontSize * 3, ctx.measureText(text).width)
+    const stepX = Math.round(measured + fontSize * 3.4)
+    const stepY = Math.round(fontSize * 4.4)
+    const diag = Math.hypot(rectW, rectH)
+
+    ctx.translate(rectX + rectW / 2, rectY + rectH / 2)
+    ctx.rotate(-28 * (Math.PI / 180))
+    ctx.lineWidth = Math.max(1.5, fontSize * 0.08)
+    ctx.strokeStyle = strokeStyle
+    ctx.fillStyle = fillStyle
+
+    let row = 0
+    for (let y = -diag * 0.65; y <= diag * 0.65; y += stepY) {
+      const offsetX = row % 2 === 1 ? stepX * 0.5 : 0
+      for (let x = -diag * 0.65; x <= diag * 0.65; x += stepX) {
+        ctx.strokeText(text, x + offsetX, y)
+        ctx.fillText(text, x + offsetX, y)
+      }
+      row++
+    }
+  }
+
+  ctx.restore()
 }
 
 /**
@@ -188,6 +281,7 @@ interface SubRegionRenderParams {
   showCodes: boolean
   pegboardSize: 29 | 52
   showPegboardLines: boolean
+  watermark?: WatermarkOptions
   colStart: number
   colEnd: number
   rowStart: number
@@ -269,18 +363,19 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
     params.rowEnd
   )
 
-  // Compute BOM legend layout at bottom
+  // Compute compact code-only BOM legend layout at bottom
   const canvasW = Math.max(1080, marginX * 2 + rulerSize * 2 + gridPixelW)
   const contentW = canvasW - marginX * 2
-  const legendCardMinW = 205
-  const legendCols = Math.max(3, Math.floor(contentW / legendCardMinW))
+  const innerLegendW = contentW - 32
+  const legendCardMinW = 128
+  const legendCols = Math.max(4, Math.floor(innerLegendW / legendCardMinW))
   const legendGap = 10
-  const legendCardW = (contentW - legendGap * (legendCols - 1)) / legendCols
-  const legendRowH = 44
+  const legendCardW = (innerLegendW - legendGap * (legendCols - 1)) / legendCols
+  const legendRowH = 40
   const legendRows = Math.max(1, Math.ceil(bomItems.length / legendCols))
-  const legendHeaderH = 48
+  const legendHeaderH = 46
   const legendSectionH =
-    bomItems.length > 0 ? legendHeaderH + legendRows * (legendRowH + legendGap) + 28 : 80
+    bomItems.length > 0 ? legendHeaderH + legendRows * (legendRowH + legendGap) + 22 : 80
   const footerH = 44
 
   const gridTop = headerHeight + 24 + rulerSize
@@ -421,11 +516,7 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
       const code = params.grid[globalRow * params.fullWidth + globalCol]
 
       if (!code) {
-        // Light empty peg dot
-        ctx.fillStyle = '#EFEBE5'
-        ctx.beginPath()
-        ctx.arc(x + cellSize / 2, y + cellSize / 2, Math.max(1.5, cellSize * 0.06), 0, Math.PI * 2)
-        ctx.fill()
+        // Leave empty outer/background cells pure clean white grid without dots or color
         continue
       }
 
@@ -541,7 +632,10 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
   ctx.lineWidth = 2.5
   ctx.strokeRect(gridLeft, gridTop, gridPixelW, gridPixelH)
 
-  // 7. Bottom BOM Legend Table
+  // 6.5 Optional Watermark Overlay over the blueprint grid
+  drawWatermarkOnRect(ctx, gridLeft, gridTop, gridPixelW, gridPixelH, params.watermark)
+
+  // 7. Bottom Compact Code-Only BOM Legend Table (Color Swatch + Code + Count, no color names)
   const legendTop = gridTop + gridPixelH + rulerSize + 32
   ctx.fillStyle = '#FFFDF9'
   ctx.fillRect(marginX, legendTop, contentW, legendSectionH)
@@ -555,8 +649,8 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
   ctx.textBaseline = 'middle'
   ctx.fillText(
     params.isTile
-      ? `本分块色号清单（共 ${bomItems.length} 色 · ${totalBeads} 颗，含接缝参考行/列）`
-      : `全图耗材色号图例表（共 ${bomItems.length} 色 · 总计 ${totalBeads} 颗）`,
+      ? `本分块色号统计（共 ${bomItems.length} 色 · ${totalBeads} 颗，含接缝参考行/列）`
+      : `色号用量统计（共 ${bomItems.length} 色 · 总计 ${totalBeads} 颗）`,
     marginX + 20,
     legendTop + 26
   )
@@ -573,54 +667,36 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
       const rowIdx = Math.floor(i / legendCols)
       const cardX = marginX + 16 + colIdx * (legendCardW + legendGap)
       const cardY = startY + rowIdx * (legendRowH + legendGap)
-      const w = legendCardW - (colIdx === legendCols - 1 ? 32 : 0)
 
-      // Card background
+      // Compact Card background
       ctx.fillStyle = '#FAF6F0'
-      ctx.fillRect(cardX, cardY, Math.max(160, w), legendRowH)
+      ctx.fillRect(cardX, cardY, legendCardW, legendRowH)
       ctx.strokeStyle = '#E4D9CA'
       ctx.lineWidth = 1
-      ctx.strokeRect(cardX, cardY, Math.max(160, w), legendRowH)
+      ctx.strokeRect(cardX, cardY, legendCardW, legendRowH)
 
       // Color swatch box
-      const sw = 30
-      const sh = 30
+      const sw = 26
+      const sh = 26
       const sx = cardX + 7
-      const sy = cardY + 7
+      const sy = cardY + (legendRowH - sh) / 2
       ctx.fillStyle = item.color.hex
       ctx.fillRect(sx, sy, sw, sh)
-      ctx.strokeStyle = 'rgba(0,0,0,0.2)'
+      ctx.strokeStyle = 'rgba(0,0,0,0.22)'
       ctx.strokeRect(sx, sy, sw, sh)
 
-      // Bead code inside swatch
-      ctx.fillStyle = item.color.textColor
-      ctx.font = '700 10px "JetBrains Mono", "Consolas", sans-serif'
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(item.color.code, sx + sw / 2, sy + sh / 2)
-
-      // Name + code + count
+      // Bold Bead Code only (no Chinese color name or hex clutter)
       ctx.textAlign = 'left'
+      ctx.textBaseline = 'middle'
       ctx.fillStyle = '#2B221C'
-      ctx.font = '700 13px "PingFang SC", "Microsoft YaHei", sans-serif'
-      ctx.fillText(`${item.color.code} ${item.color.name}`, sx + sw + 10, cardY + 15)
+      ctx.font = '800 15px "JetBrains Mono", "Consolas", "Segoe UI", sans-serif'
+      ctx.fillText(item.color.code, sx + sw + 9, cardY + legendRowH / 2 + 0.5)
 
-      ctx.fillStyle = '#7D6F63'
-      ctx.font = '500 11px "JetBrains Mono", "Consolas", sans-serif'
-      ctx.fillText(
-        item.color.isSpecialEffect && item.color.effectType
-          ? `${item.color.hex} · ${item.color.effectType}`
-          : item.color.hex,
-        sx + sw + 10,
-        cardY + 32
-      )
-
-      // Count on right
-      const cardRight = cardX + Math.max(160, w) - 10
+      // Exact Count on right
       ctx.textAlign = 'right'
       ctx.fillStyle = '#C85A34'
       ctx.font = '700 14px "JetBrains Mono", "Consolas", sans-serif'
-      ctx.fillText(`×${item.count}`, cardRight, cardY + 22)
+      ctx.fillText(`×${item.count}`, cardX + legendCardW - 9, cardY + legendRowH / 2 + 0.5)
     }
   }
 
@@ -676,6 +752,7 @@ export async function exportFullBlueprintPng(config: BlueprintExportConfig): Pro
     showCodes: config.showCodes,
     pegboardSize: config.pegboardSize,
     showPegboardLines: showSplitLines,
+    watermark: config.watermark,
     colStart: 0,
     colEnd: config.width - 1,
     rowStart: 0,
@@ -713,6 +790,7 @@ export function renderTileBlueprintCanvas(
     showCodes: config.showCodes,
     pegboardSize: config.pegboardSize,
     showPegboardLines: true,
+    watermark: config.watermark,
     colStart: tile.colStart,
     colEnd: tile.colEnd,
     rowStart: tile.rowStart,
@@ -756,6 +834,7 @@ export async function exportAllTilesAsZip(
       showCodes: config.showCodes,
       pegboardSize: config.pegboardSize,
       showPegboardLines: config.showPegboardLines ?? false,
+      watermark: config.watermark,
       colStart: 0,
       colEnd: config.width - 1,
       rowStart: 0,

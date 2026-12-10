@@ -124,19 +124,17 @@ function onRowClick(code: string) {
 
         <div
           class="bom-swatch"
-          :style="{ backgroundColor: item.color.hex, color: item.color.textColor }"
-        >
-          <span class="mono">{{ item.code }}</span>
-        </div>
+          :style="{ backgroundColor: item.color.hex }"
+          :title="`${item.code} (${item.color.hex})`"
+        />
 
         <div class="bom-meta">
-          <div class="bom-name">
-            <span>{{ item.color.name }}</span>
+          <div class="bom-code-row">
+            <strong class="mono bom-code">{{ item.code }}</strong>
             <span v-if="item.color.isSpecialEffect" class="effect-mini">
               {{ item.color.effectType ?? '效果色' }}
             </span>
           </div>
-          <div class="bom-sub mono">{{ item.color.hex }}</div>
         </div>
 
         <div class="bom-right">
@@ -335,7 +333,7 @@ function onRowClick(code: string) {
   opacity: 0.56;
 }
 
-.bom-row.completed .bom-name,
+.bom-row.completed .bom-code,
 .bom-row.completed .bom-count {
   text-decoration: line-through;
 }
@@ -354,15 +352,10 @@ function onRowClick(code: string) {
 }
 
 .bom-swatch {
-  width: 34px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: 7px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 10px;
-  font-weight: 800;
-  border: 1px solid rgba(0, 0, 0, 0.15);
+  border: 1px solid rgba(0, 0, 0, 0.18);
   flex-shrink: 0;
 }
 
@@ -371,15 +364,16 @@ function onRowClick(code: string) {
   min-width: 0;
 }
 
-.bom-name {
-  font-size: 12px;
-  font-weight: 600;
+.bom-code-row {
   display: flex;
   align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  gap: 6px;
+}
+
+.bom-code {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text-primary);
 }
 
 .effect-mini {

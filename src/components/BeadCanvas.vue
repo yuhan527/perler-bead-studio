@@ -4,7 +4,7 @@ import type { CellDelta } from '../types/bead'
 import { getBeadByCode } from '../data/beadPalette'
 import { useStudioStore } from '../composables/useStudioStore'
 import { bresenhamLine, getSymmetricPoints } from '../utils/drawingAlgorithms'
-import { drawMeltedBeadCell } from '../utils/blueprintExporter'
+import { drawMeltedBeadCell, drawWatermarkOnRect } from '../utils/blueprintExporter'
 import AppIcon from './AppIcon.vue'
 
 const store = useStudioStore()
@@ -598,6 +598,16 @@ function renderOverlayLayer(timestamp = performance.now()) {
   }
 
   drawGridAndRulers(ctx)
+  if (store.watermark.enabled && store.watermark.text.trim()) {
+    drawWatermarkOnRect(
+      ctx,
+      panX.value,
+      panY.value,
+      store.width.value * cellSize.value,
+      store.height.value * cellSize.value,
+      store.watermark
+    )
+  }
   drawHoverCursor(ctx)
 }
 
@@ -1152,7 +1162,12 @@ watch(
     store.viewOptions.showPegboardLines,
     store.viewOptions.pegboardSize,
     store.viewOptions.showRulers,
-    store.symmetryMode.value
+    store.symmetryMode.value,
+    store.watermark.enabled,
+    store.watermark.text,
+    store.watermark.mode,
+    store.watermark.opacity,
+    store.watermark.size
   ],
   () => {
     scheduleOverlayRender()

@@ -32,7 +32,8 @@ async function handleQuickDirectExport() {
       renderStyle: store.viewOptions.renderStyle,
       showCodes: true,
       pegboardSize: store.viewOptions.pegboardSize,
-      showPegboardLines: false
+      showPegboardLines: false,
+      watermark: { ...store.watermark }
     })
     store.showToast('已直接导出不分板超清完整图纸 (PNG)', 'success')
   } catch (err) {

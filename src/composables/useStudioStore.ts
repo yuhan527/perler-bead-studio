@@ -9,7 +9,8 @@ import type {
   SymmetryMode,
   ThemeMode,
   ToolType,
-  ViewOptions
+  ViewOptions,
+  WatermarkOptions
 } from '../types/bead'
 import {
   BEAD_COLOR_MAP,
@@ -28,6 +29,7 @@ import {
 } from '../utils/drawingAlgorithms'
 import {
   defaultViewOptions,
+  defaultWatermarkOptions,
   detectInitialTheme,
   gridToSparseCells,
   loadDraftFromStorage,
@@ -147,6 +149,11 @@ function createStudioStore() {
   const viewOptions = reactive<ViewOptions>({
     ...defaultViewOptions(),
     ...(savedDraft?.viewOptions ?? {})
+  })
+
+  const watermark = reactive<WatermarkOptions>({
+    ...defaultWatermarkOptions(),
+    ...(savedDraft?.watermark ?? {})
   })
 
   const theme = ref<ThemeMode>(detectInitialTheme())
@@ -692,6 +699,7 @@ function createStudioStore() {
         completedCodes: Array.from(completedCodes.value),
         recentCodes: recentCodes.value,
         viewOptions: { ...viewOptions },
+        watermark: { ...watermark },
         theme: theme.value,
         updatedAt: Date.now()
       })
@@ -709,7 +717,8 @@ function createStudioStore() {
       completedCodes,
       recentCodes,
       theme,
-      () => ({ ...viewOptions })
+      () => ({ ...viewOptions }),
+      () => ({ ...watermark })
     ],
     scheduleAutosave
   )
@@ -729,6 +738,7 @@ function createStudioStore() {
     activeColor,
     recentCodes,
     viewOptions,
+    watermark,
     theme,
     completedCodes,
     highlightCode,
