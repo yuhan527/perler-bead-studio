@@ -5,9 +5,9 @@ import { getBeadByCode } from '../data/beadPalette'
 import { useStudioStore } from '../composables/useStudioStore'
 import { rgbToHex } from '../utils/colorScience'
 import {
+  classifyImageStyle,
   convertImageToBeadGrid,
   detectBorderBgColor,
-  detectIsCartoonImage,
   renderAlignedReferenceDataUrl,
   sampleImageColorAt,
   type ConversionResult
@@ -121,20 +121,35 @@ function applyCartoonFlatPreset() {
   store.showToast('已切换「卡通纯色模式」（保护五官高光、块面纯色干净）', 'success')
 }
 
+function applyIllustrationPreset() {
+  opts.cartoonMode = true
+  opts.outlineWeight = 'thin'
+  opts.colorMergeDeltaE = 4.5
+  opts.useColorLimit = true
+  opts.maxColors = 28
+  opts.sharpen = 0
+  opts.contrast = 0
+  opts.saturation = 4
+  opts.dithering = false
+  opts.defringeEdge = true
+  opts.autoTrimMargin = true
+  store.showToast('已切换「插画渐变模式」（保留柔和光影、无抖动杂点）', 'success')
+}
+
 function applyPortraitHdPreset() {
   fitAspectToMax(156)
   opts.cartoonMode = false
-  opts.colorMergeDeltaE = 0
+  opts.colorMergeDeltaE = 3
   opts.excludeSpecialEffects = true
   opts.deltaEMetric = 'ciede2000'
   opts.useColorLimit = true
-  opts.maxColors = 48
-  opts.contrast = 8
-  opts.saturation = 10
-  opts.sharpen = 35
-  opts.dithering = true
-  opts.ditherStrength = 50
-  store.showToast('已应用人像超清方案（156格 + 微对比锐化 + 柔和抖动）', 'success')
+  opts.maxColors = 40
+  opts.contrast = 6
+  opts.saturation = 8
+  opts.sharpen = 18
+  opts.dithering = false
+  opts.ditherStrength = 35
+  store.showToast('已应用人像超清方案（156格 + 细腻过渡，默认关闭麻点抖动）', 'success')
 }
 
 function resetCropZoom() {
@@ -176,32 +191,45 @@ function loadFile(file: File) {
     opts.removeBg = !detected.hasTransparentBorder
     opts.bgEdgeOnly = true
 
-    // Auto-detect flat cartoon vs continuous photo (ignoring outer blank bg!) & pick a crisp default size
-    const isCartoon = detectIsCartoonImage(img, opts.removeBg ? detected.color : undefined)
+    // Auto-detect 3-tier style: flat cartoon vs soft illustration vs realistic photo (NEVER force noisy dithering!)
+    const style = classifyImageStyle(img, opts.removeBg ? detected.color : undefined)
     const curMax = Math.max(opts.targetWidth, opts.targetHeight)
-    if (isCartoon) {
+    if (style === 'cartoon') {
       if (curMax < 80) fitAspectToMax(80)
       opts.cartoonMode = true
-      opts.colorMergeDeltaE = 7
+      opts.outlineWeight = 'normal'
+      opts.colorMergeDeltaE = 7.5
       opts.useColorLimit = true
       opts.maxColors = 18
       opts.sharpen = 0
       opts.contrast = 0
       opts.saturation = 0
       opts.dithering = false
-      store.showToast('已识别为卡通纯色图，自动启用「卡通纯色模式」', 'info')
+      store.showToast('已识别为卡通纯色图，启用「纯色干净模式」', 'info')
+    } else if (style === 'illustration') {
+      if (curMax < 104) fitAspectToMax(104)
+      opts.cartoonMode = true
+      opts.outlineWeight = 'thin'
+      opts.colorMergeDeltaE = 4.5
+      opts.useColorLimit = true
+      opts.maxColors = 28
+      opts.sharpen = 0
+      opts.contrast = 0
+      opts.saturation = 4
+      opts.dithering = false
+      store.showToast('已识别为插画/立体图，启用「插画无杂点模式」', 'info')
     } else {
       if (curMax < 104) fitAspectToMax(104)
       opts.cartoonMode = false
-      opts.colorMergeDeltaE = 0
+      opts.colorMergeDeltaE = 3
       opts.useColorLimit = true
-      opts.maxColors = 44
-      opts.contrast = 8
-      opts.saturation = 10
-      opts.sharpen = 30
-      opts.dithering = true
-      opts.ditherStrength = 48
-      store.showToast('已识别为照片/渐变图，自动启用 104 格高清清晰化参数', 'info')
+      opts.maxColors = 40
+      opts.contrast = 6
+      opts.saturation = 8
+      opts.sharpen = 18
+      opts.dithering = false
+      opts.ditherStrength = 35
+      store.showToast('已识别为写实照片，启用 104 格清晰无麻点参数', 'info')
     }
 
     showPreviewGrid.value = Math.max(opts.targetWidth, opts.targetHeight) <= 52
@@ -585,19 +613,27 @@ onBeforeUnmount(() => {
           <div class="quick-actions">
             <button
               class="mini-chip"
-              :class="{ active: opts.cartoonMode }"
-              title="专为卡通/动漫/贴纸优化：众数保边采样 + 相似色合并 + 去杂点，块面纯色不花"
+              :class="{ active: opts.cartoonMode && opts.colorMergeDeltaE >= 6 }"
+              title="专为卡通/动漫/贴纸优化：抗光晕保边采样 + 连通纯色拉平 + 去杂点，块面纯色不花"
               @click="applyCartoonFlatPreset"
             >
-              <AppIcon name="sparkle" :size="11" /> 卡通纯色模式
+              <AppIcon name="sparkle" :size="11" /> 卡通纯色
+            </button>
+            <button
+              class="mini-chip"
+              :class="{ active: opts.cartoonMode && opts.colorMergeDeltaE < 6 }"
+              title="专为柔和插画/3D公仔/水彩Q版优化：保留细腻光影，关闭麻点抖动"
+              @click="applyIllustrationPreset"
+            >
+              插画渐变
             </button>
             <button
               class="mini-chip"
               :class="{ active: !opts.cartoonMode }"
-              title="156格按比例 + 锐化 + 柔和抖动，适合真人照片与渐变插画"
+              title="156格按比例 + 细腻过渡，适合真人照片"
               @click="applyPortraitHdPreset"
             >
-              人像照片模式
+              人像照片
             </button>
             <button
               class="mini-chip"
@@ -1208,7 +1244,7 @@ onBeforeUnmount(() => {
 
 .dual-preview {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 0.78fr 1.22fr;
   gap: 10px;
 }
 

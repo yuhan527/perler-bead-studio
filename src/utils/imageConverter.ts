@@ -511,6 +511,44 @@ function highResMaskAndDownsample(
     }
   }
 
+  // Step 1.5 (Cartoon/Illustration Mode): Detect high-res anti-aliased transition seam pixels
+  // on ALL 4 sides of any sharp color boundary (> 38 RGB) so fill voting ignores muddy edge halos!
+  let seamMask: Uint8Array | null = null
+  if (options.cartoonMode) {
+    seamMask = new Uint8Array(workW * workH)
+    const seamSq = 38 * 38
+    for (let py = 0; py < workH; py++) {
+      for (let px = 0; px < workW; px++) {
+        const idx = py * workW + px
+        const off = idx * 4
+        if (srcData[off + 3] < 128) continue
+        const r = srcData[off]
+        const g = srcData[off + 1]
+        const b = srcData[off + 2]
+        const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        const chroma = Math.max(r, g, b) - Math.min(r, g, b)
+        if (luma < 72 && chroma < 48) continue // dark ink is never discarded
+
+        const checkDiff = (nOff: number): boolean => {
+          if (srcData[nOff + 3] < 128) return false
+          const dr = r - srcData[nOff]
+          const dg = g - srcData[nOff + 1]
+          const db = b - srcData[nOff + 2]
+          return dr * dr + dg * dg + db * db > seamSq
+        }
+
+        if (
+          (px > 0 && checkDiff(off - 4)) ||
+          (px + 1 < workW && checkDiff(off + 4)) ||
+          (py > 0 && checkDiff(off - workW * 4)) ||
+          (py + 1 < workH && checkDiff(off + workW * 4))
+        ) {
+          seamMask[idx] = 1
+        }
+      }
+    }
+  }
+
   // Step 2: Downsample ONLY surviving foreground pixels (alpha >= 128) into exact (dstW x dstH)
   const outCanvas = document.createElement('canvas')
   outCanvas.width = dstW
@@ -521,6 +559,7 @@ function highResMaskAndDownsample(
 
   interface SoftCluster {
     count: number
+    cleanCount: number
     sumR: number
     sumG: number
     sumB: number
@@ -532,10 +571,10 @@ function highResMaskAndDownsample(
 
   const outlineRatio =
     options.outlineWeight === 'thin'
-      ? 0.5
+      ? 0.46
       : options.outlineWeight === 'bold'
-      ? 0.24
-      : 0.34
+      ? 0.22
+      : 0.30
 
   for (let dy = 0; dy < dstH; dy++) {
     const y0 = Math.floor((dy * workH) / dstH)
@@ -546,6 +585,7 @@ function highResMaskAndDownsample(
 
       let totalPx = 0
       let opaquePx = 0
+      let cleanNonDarkPx = 0
       let sumR = 0
       let sumG = 0
       let sumB = 0
@@ -558,7 +598,8 @@ function highResMaskAndDownsample(
       for (let py = y0; py < y1; py++) {
         for (let px = x0; px < x1; px++) {
           totalPx++
-          const off = (py * workW + px) * 4
+          const pIdx = py * workW + px
+          const off = pIdx * 4
           if (srcData[off + 3] < 128) continue
           opaquePx++
           const r = srcData[off]
@@ -571,12 +612,15 @@ function highResMaskAndDownsample(
           if (clusters) {
             const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
             const rgbChroma = Math.max(r, g, b) - Math.min(r, g, b)
-            const isDark = luma < 66 && rgbChroma < 46
+            const isDark = luma < 72 && rgbChroma < 48
+            const isClean = !isDark && (!seamMask || seamMask[pIdx] === 0)
             if (isDark) {
               darkPx++
               darkR += r
               darkG += g
               darkB += b
+            } else if (isClean) {
+              cleanNonDarkPx++
             }
 
             // Boundary-free soft RGB clustering (radius 26) avoids 16-bin bit-shift flip-flopping
@@ -593,6 +637,7 @@ function highResMaskAndDownsample(
             }
             if (matchedCluster) {
               matchedCluster.count++
+              if (isClean) matchedCluster.cleanCount++
               matchedCluster.sumR += r
               matchedCluster.sumG += g
               matchedCluster.sumB += b
@@ -602,6 +647,7 @@ function highResMaskAndDownsample(
             } else {
               clusters.push({
                 count: 1,
+                cleanCount: isClean ? 1 : 0,
                 sumR: r,
                 sumG: g,
                 sumB: b,
@@ -624,19 +670,27 @@ function highResMaskAndDownsample(
       }
 
       if (clusters) {
-        // Check if a vivid accent feature (e.g. green iris, red mouth) dominates non-dark area
-        const nonDarkPx = Math.max(1, opaquePx - darkPx)
+        // Prefer clean non-seam interior pixels whenever at least 2 exist, eliminating muddy AA halos!
+        const useCleanWeight = cleanNonDarkPx >= 2
+        const nonDarkDenom = Math.max(1, useCleanWeight ? cleanNonDarkPx : opaquePx - darkPx)
         let vividAccent: SoftCluster | null = null
         let bestFill: SoftCluster | null = null
+        let bestFillScore = -1
+        let bestVividScore = -1
 
         for (let ci = 0; ci < clusters.length; ci++) {
           const cl = clusters[ci]
           if (cl.isDark) continue
-          const chroma = Math.max(cl.meanR, cl.meanG, cl.meanB) - Math.min(cl.meanR, cl.meanG, cl.meanB)
-          if (chroma >= 44 && cl.count >= nonDarkPx * 0.36) {
-            if (!vividAccent || cl.count > vividAccent.count) vividAccent = cl
+          const score = useCleanWeight ? cl.cleanCount : cl.count
+          if (score <= 0) continue
+          const chroma =
+            Math.max(cl.meanR, cl.meanG, cl.meanB) - Math.min(cl.meanR, cl.meanG, cl.meanB)
+          if (chroma >= 42 && score >= nonDarkDenom * 0.34 && score > bestVividScore) {
+            bestVividScore = score
+            vividAccent = cl
           }
-          if (!bestFill || cl.count > bestFill.count) {
+          if (score > bestFillScore) {
+            bestFillScore = score
             bestFill = cl
           }
         }
@@ -771,7 +825,36 @@ function flattenCartoonRegions(
     const b = bufB[idx]
     const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
     const chroma = Math.max(r, g, b) - Math.min(r, g, b)
-    return luma < 66 && chroma < 46
+    return luma < 74 && chroma < 48
+  }
+
+  // Unify all dark cartoon outline ink pixels so outlines never split into 4-5 muddy dark greys/blues
+  let inkCount = 0
+  let inkR = 0
+  let inkG = 0
+  let inkB = 0
+  for (let i = 0; i < total; i++) {
+    if (emptyMask[i] === 1 || !isDarkInk(i)) continue
+    inkCount++
+    inkR += bufR[i]
+    inkG += bufG[i]
+    inkB += bufB[i]
+  }
+  if (inkCount >= 4) {
+    const mR = inkR / inkCount
+    const mG = inkG / inkCount
+    const mB = inkB / inkCount
+    for (let i = 0; i < total; i++) {
+      if (emptyMask[i] === 1 || !isDarkInk(i)) continue
+      const dr = bufR[i] - mR
+      const dg = bufG[i] - mG
+      const db = bufB[i] - mB
+      if (dr * dr + dg * dg + db * db <= 36 * 36) {
+        bufR[i] = mR
+        bufG[i] = mG
+        bufB[i] = mB
+      }
+    }
   }
 
   for (let seed = 0; seed < total; seed++) {
@@ -858,7 +941,7 @@ function consolidateSimilarColors(
   const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1])
   const primaries: BeadColor[] = []
   const remap = new Map<string, string>()
-  const minorCutoff = Math.max(3, Math.round(totalBeads * 0.0025))
+  const minorCutoff = Math.max(4, Math.round(totalBeads * 0.015))
 
   for (const [code, count] of sorted) {
     const bead = getBeadByCode(code)
@@ -866,11 +949,11 @@ function consolidateSimilarColors(
     const [L, a, b] = bead.lab
     const chroma = Math.hypot(a, b)
     // Protect critical focal details (eyes/outlines L<20, catchlights L>94, vivid accents)
-    const isProtectedDetail = L < 20 || L > 94 || chroma > 32
+    const isProtectedDetail = L < 20 || L > 94 || chroma > 30
     const threshold = isProtectedDetail
-      ? mergeDeltaE * 0.55
+      ? mergeDeltaE * 0.5
       : count <= minorCutoff
-      ? mergeDeltaE * 1.15
+      ? mergeDeltaE * 1.45
       : mergeDeltaE
 
     let bestTarget: BeadColor | null = null
@@ -1128,12 +1211,13 @@ export function convertImageToBeadGrid(
     consolidateSimilarColors(grid, options.colorMergeDeltaE, options.deltaEMetric)
   }
 
-  // Post-pass 2: In Cartoon Flat-Color Mode, clean up isolated single-bead speckles automatically
+  // Post-pass 2: In Cartoon Flat-Color Mode, clean up isolated 1-bead AND 2-bead stray speckles automatically
   if (options.cartoonMode) {
     const { deltas } = computeDenoiseDeltas(grid, width, height)
     for (let i = 0; i < deltas.length; i++) {
       grid[deltas[i].index] = deltas[i].next
     }
+    cleanupTwoBeadSpeckles(grid, width, height)
   }
 
   // Recount exact final stats after consolidation/denoise
@@ -1157,46 +1241,185 @@ export function convertImageToBeadGrid(
 }
 
 /**
- * Lightweight classifier that detects whether an uploaded image's FOREGROUND subject
- * is flat-color cartoon/vector art vs a rich-gradient illustration or photograph.
- * Ignores outer background-colored pixels so detailed stickers on white backgrounds
- * are never misclassified as flat cartoons.
+ * Cleans stray 2-bead micro-islands of non-focal edge noise (e.g. two stray grey pixels
+ * sitting inside a large flat region) while strictly protecting dark ink, bright white
+ * highlights, and vivid accent hues (eyes/blush/lips).
  */
-export function detectIsCartoonImage(
+function cleanupTwoBeadSpeckles(
+  grid: Array<string | null>,
+  width: number,
+  height: number
+): void {
+  const total = width * height
+  const visited = new Uint8Array(total)
+
+  for (let i = 0; i < total; i++) {
+    if (visited[i]) continue
+    const code = grid[i]
+    if (!code) continue
+    const bead = getBeadByCode(code)
+    if (!bead) continue
+    const [L, a, b] = bead.lab
+    const chroma = Math.hypot(a, b)
+    // Never erase black pupils/lines, pure white highlights, or vivid eye/blush accents
+    if (L < 22 || L > 93 || chroma > 28) continue
+
+    // Check 4-connected component up to size 3
+    const comp = [i]
+    visited[i] = 1
+    let head = 0
+    while (head < comp.length && comp.length <= 3) {
+      const cur = comp[head++]
+      const cx = cur % width
+      const cy = (cur - cx) / width
+      const neighs = [
+        cx > 0 ? cur - 1 : -1,
+        cx + 1 < width ? cur + 1 : -1,
+        cy > 0 ? cur - width : -1,
+        cy + 1 < height ? cur + width : -1
+      ]
+      for (const n of neighs) {
+        if (n >= 0 && !visited[n] && grid[n] === code) {
+          visited[n] = 1
+          comp.push(n)
+        }
+      }
+    }
+
+    if (comp.length > 2) continue
+
+    // Count surrounding 4-connected non-empty neighbor colors
+    const borderCounts = new Map<string, number>()
+    let totalBorder = 0
+    for (const cur of comp) {
+      const cx = cur % width
+      const cy = (cur - cx) / width
+      const neighs = [
+        cx > 0 ? cur - 1 : -1,
+        cx + 1 < width ? cur + 1 : -1,
+        cy > 0 ? cur - width : -1,
+        cy + 1 < height ? cur + width : -1
+      ]
+      for (const n of neighs) {
+        if (n < 0) continue
+        const nc = grid[n]
+        if (!nc || nc === code) continue
+        totalBorder++
+        borderCounts.set(nc, (borderCounts.get(nc) ?? 0) + 1)
+      }
+    }
+
+    if (totalBorder < 3) continue
+    let bestCode: string | null = null
+    let bestCnt = 0
+    for (const [nc, cnt] of borderCounts.entries()) {
+      if (cnt > bestCnt) {
+        bestCnt = cnt
+        bestCode = nc
+      }
+    }
+    if (bestCode && bestCnt >= Math.ceil(totalBorder * 0.67)) {
+      for (const cur of comp) {
+        grid[cur] = bestCode
+      }
+    }
+  }
+}
+
+export type ImageStyleKind = 'cartoon' | 'illustration' | 'photo'
+
+/**
+ * 3-tier foreground image classifier:
+ * - 'cartoon': crisp flat-color cartoons, anime, stickers, line-art icons
+ * - 'illustration': soft-shaded chibi, 3D cute figurines, watercolor illustrations
+ * - 'photo': continuous real-world photography / complex paintings
+ */
+export function classifyImageStyle(
   img: HTMLImageElement,
   bgColor?: readonly [number, number, number]
-): boolean {
-  const size = 96
+): ImageStyleKind {
+  // Sample at high enough resolution (up to 360px, preserving aspect ratio) so slim cartoons
+  // with crisp outlines NEVER get blurred into false-positive "photos"!
+  const natW = img.naturalWidth || img.width || 256
+  const natH = img.naturalHeight || img.height || 256
+  const scale = Math.min(1, 360 / Math.max(natW, natH))
+  const w = Math.max(32, Math.round(natW * scale))
+  const h = Math.max(32, Math.round(natH * scale))
+
   const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
+  canvas.width = w
+  canvas.height = h
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  if (!ctx) return false
-  ctx.drawImage(img, 0, 0, size, size)
-  const data = ctx.getImageData(0, 0, size, size).data
+  if (!ctx) return 'cartoon'
+  ctx.drawImage(img, 0, 0, w, h)
+  const data = ctx.getImageData(0, 0, w, h).data
 
   let pairs = 0
   let flatPairs = 0
+  let fgPx = 0
+  let darkInkPx = 0
+  const buckets = new Map<number, number>()
   const isBg = (off: number) =>
     bgColor
-      ? rgbDistance([data[off], data[off + 1], data[off + 2]], bgColor) <= 28
+      ? rgbDistance([data[off], data[off + 1], data[off + 2]], bgColor) <= 30
       : false
 
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x + 1 < size; x++) {
-      const o1 = (y * size + x) * 4
+  for (let y = 0; y < h; y += 2) {
+    for (let x = 0; x + 1 < w; x++) {
+      const o1 = (y * w + x) * 4
       const o2 = o1 + 4
-      if (data[o1 + 3] < 128 || data[o2 + 3] < 128) continue
-      if (isBg(o1) && isBg(o2)) continue
+      if (data[o1 + 3] < 128) continue
+      const bg1 = isBg(o1)
+      if (!bg1) {
+        fgPx++
+        const r = data[o1]
+        const g = data[o1 + 1]
+        const b = data[o1 + 2]
+        const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        const chroma = Math.max(r, g, b) - Math.min(r, g, b)
+        if (luma < 72 && chroma < 46) darkInkPx++
+        const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)
+        buckets.set(key, (buckets.get(key) ?? 0) + 1)
+      }
+      if (data[o2 + 3] < 128) continue
+      if (bg1 && isBg(o2)) continue
       pairs++
       const diff =
         Math.abs(data[o1] - data[o2]) +
         Math.abs(data[o1 + 1] - data[o2 + 1]) +
         Math.abs(data[o1 + 2] - data[o2 + 2])
-      if (diff <= 14) flatPairs++
+      if (diff <= 18) flatPairs++
     }
   }
-  return pairs > 0 && flatPairs / pairs >= 0.72
+
+  // How many quantized RGB buckets cover 85% of foreground pixels? (Cartoons use very few!)
+  const sortedBuckets = Array.from(buckets.values()).sort((a, b) => b - a)
+  let accum = 0
+  let bucketsFor85 = 0
+  const target85 = fgPx * 0.85
+  for (let i = 0; i < sortedBuckets.length; i++) {
+    accum += sortedBuckets[i]
+    bucketsFor85++
+    if (accum >= target85) break
+  }
+
+  const flatRatio = pairs > 0 ? flatPairs / pairs : 1
+  const inkRatio = fgPx > 0 ? darkInkPx / fgPx : 0
+
+  if (bucketsFor85 <= 14 || flatRatio >= 0.62 || (flatRatio >= 0.42 && inkRatio >= 0.05)) {
+    return 'cartoon'
+  }
+  if (bucketsFor85 <= 30 || flatRatio >= 0.34) {
+    return 'illustration'
+  }
+  return 'photo'
+}
+
+export function detectIsCartoonImage(
+  img: HTMLImageElement,
+  bgColor?: readonly [number, number, number]
+): boolean {
+  return classifyImageStyle(img, bgColor) !== 'photo'
 }
 
 /**
