@@ -152,7 +152,7 @@ export function defaultWatermarkOptions(): WatermarkOptions {
     enabled: false,
     text: '',
     mode: 'tile',
-    opacity: 0.16,
+    opacity: 0.14,
     size: 'md'
   }
 }

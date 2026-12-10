@@ -72,27 +72,27 @@ export function drawWatermarkOnRect(
   const text = watermark.text.trim()
   if (!text) return
 
-  const opacity = Math.max(0.05, Math.min(0.6, watermark.opacity ?? 0.16))
+  const opacity = Math.max(0.04, Math.min(0.6, watermark.opacity ?? 0.14))
   const baseUnit = Math.max(180, Math.min(rectW, rectH))
   const sizeRatio =
-    watermark.size === 'sm' ? 0.032 : watermark.size === 'lg' ? 0.062 : 0.045
-  const fontSize = Math.max(14, Math.min(72, Math.round(baseUnit * sizeRatio)))
+    watermark.size === 'sm' ? 0.026 : watermark.size === 'lg' ? 0.05 : 0.036
+  const fontSize = Math.max(12, Math.min(64, Math.round(baseUnit * sizeRatio)))
 
   ctx.save()
   ctx.beginPath()
   ctx.rect(rectX, rectY, rectW, rectH)
   ctx.clip()
 
-  ctx.font = `700 ${fontSize}px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif`
+  ctx.font = `600 ${fontSize}px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
 
-  // Subtle light stroke + dark fill so watermark stays legible over both light & dark beads
+  // Subtle light halo + soft dark ink so tiled watermark stays legible over dark & light beads without obscuring colors
   const fillStyle = `rgba(36, 28, 22, ${opacity.toFixed(3)})`
-  const strokeStyle = `rgba(255, 255, 255, ${(opacity * 0.85).toFixed(3)})`
+  const strokeStyle = `rgba(255, 255, 255, ${(opacity * 0.72).toFixed(3)})`
 
   if (watermark.mode === 'corner') {
-    const cornerSize = Math.max(13, Math.round(fontSize * 0.72))
+    const cornerSize = Math.max(13, Math.round(fontSize * 0.85))
     ctx.font = `700 ${cornerSize}px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif`
     ctx.textAlign = 'right'
     ctx.textBaseline = 'bottom'
@@ -106,32 +106,32 @@ export function drawWatermarkOnRect(
     ctx.strokeText(text, tx, ty)
     ctx.fillText(text, tx, ty)
   } else if (watermark.mode === 'center') {
-    const bigSize = Math.max(20, Math.round(fontSize * 1.45))
+    const bigSize = Math.max(22, Math.round(fontSize * 1.75))
     ctx.font = `800 ${bigSize}px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif`
     ctx.translate(rectX + rectW / 2, rectY + rectH / 2)
     ctx.rotate(-24 * (Math.PI / 180))
-    ctx.lineWidth = Math.max(2, bigSize * 0.08)
+    ctx.lineWidth = Math.max(2, bigSize * 0.07)
     ctx.strokeStyle = strokeStyle
     ctx.fillStyle = fillStyle
     ctx.strokeText(text, 0, 0)
     ctx.fillText(text, 0, 0)
   } else {
-    // Tiled diagonal anti-theft pattern
-    const measured = Math.max(fontSize * 3, ctx.measureText(text).width)
-    const stepX = Math.round(measured + fontSize * 3.4)
-    const stepY = Math.round(fontSize * 4.4)
+    // Finer, denser staggered diagonal anti-theft pattern that stays airy and unobtrusive over bead colors
+    const measured = Math.max(fontSize * 2.4, ctx.measureText(text).width)
+    const stepX = Math.round(measured + fontSize * 1.85)
+    const stepY = Math.round(fontSize * 2.75)
     const diag = Math.hypot(rectW, rectH)
 
     ctx.translate(rectX + rectW / 2, rectY + rectH / 2)
     ctx.rotate(-28 * (Math.PI / 180))
-    ctx.lineWidth = Math.max(1.5, fontSize * 0.08)
+    ctx.lineWidth = Math.max(1.1, fontSize * 0.06)
     ctx.strokeStyle = strokeStyle
     ctx.fillStyle = fillStyle
 
     let row = 0
-    for (let y = -diag * 0.65; y <= diag * 0.65; y += stepY) {
+    for (let y = -diag * 0.7; y <= diag * 0.7; y += stepY) {
       const offsetX = row % 2 === 1 ? stepX * 0.5 : 0
-      for (let x = -diag * 0.65; x <= diag * 0.65; x += stepX) {
+      for (let x = -diag * 0.7; x <= diag * 0.7; x += stepX) {
         ctx.strokeText(text, x + offsetX, y)
         ctx.fillText(text, x + offsetX, y)
       }

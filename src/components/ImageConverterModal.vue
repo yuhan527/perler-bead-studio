@@ -649,8 +649,8 @@ onBeforeUnmount(() => {
                   <span>水印透明度</span>
                   <input
                     type="range"
-                    min="0.06"
-                    max="0.45"
+                    min="0.04"
+                    max="0.40"
                     step="0.02"
                     v-model.number="store.watermark.opacity"
                   />
