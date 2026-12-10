@@ -743,6 +743,98 @@ function applyCartoonEdgePreservingSmooth(
 }
 
 /**
+ * Connected-Component Flat Region Flattening for Cartoon Mode:
+ * AI-generated / JPEG "flat" cartoons often contain subtle +/-15 RGB shading fluctuations
+ * inside a single fur/clothing block. When that subtle drift straddles the Voronoi midpoint
+ * between two Mard bead colors, the body breaks into mottled two-tone camo speckles.
+ * Grouping 4-connected interior pixels (bounded by both neighbor step <=22 and region mean <=34,
+ * never crossing dark outlines or sharp cel-edges) and unifying each connected region to its
+ * mean RGB before bead snapping makes every cartoon surface spotless while preserving crisp details.
+ */
+function flattenCartoonRegions(
+  bufR: Float32Array,
+  bufG: Float32Array,
+  bufB: Float32Array,
+  emptyMask: Uint8Array,
+  width: number,
+  height: number
+): void {
+  const total = width * height
+  const visited = new Uint8Array(total)
+  const queue = new Int32Array(total)
+  const neighborMaxSq = 22 * 22
+  const regionMaxSq = 34 * 34
+
+  const isDarkInk = (idx: number): boolean => {
+    const r = bufR[idx]
+    const g = bufG[idx]
+    const b = bufB[idx]
+    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b)
+    return luma < 66 && chroma < 46
+  }
+
+  for (let seed = 0; seed < total; seed++) {
+    if (visited[seed] || emptyMask[seed] === 1 || isDarkInk(seed)) continue
+
+    let head = 0
+    let tail = 0
+    visited[seed] = 1
+    queue[tail++] = seed
+
+    let sumR = bufR[seed]
+    let sumG = bufG[seed]
+    let sumB = bufB[seed]
+    let count = 1
+
+    const tryAdd = (curIdx: number, nIdx: number) => {
+      if (visited[nIdx] || emptyMask[nIdx] === 1 || isDarkInk(nIdx)) return
+      const drN = bufR[nIdx] - bufR[curIdx]
+      const dgN = bufG[nIdx] - bufG[curIdx]
+      const dbN = bufB[nIdx] - bufB[curIdx]
+      if (drN * drN + dgN * dgN + dbN * dbN > neighborMaxSq) return
+
+      const meanR = sumR / count
+      const meanG = sumG / count
+      const meanB = sumB / count
+      const drM = bufR[nIdx] - meanR
+      const dgM = bufG[nIdx] - meanG
+      const dbM = bufB[nIdx] - meanB
+      if (drM * drM + dgM * dgM + dbM * dbM > regionMaxSq) return
+
+      visited[nIdx] = 1
+      queue[tail++] = nIdx
+      sumR += bufR[nIdx]
+      sumG += bufG[nIdx]
+      sumB += bufB[nIdx]
+      count++
+    }
+
+    while (head < tail) {
+      const cur = queue[head++]
+      const x = cur % width
+      const y = (cur - x) / width
+      if (x > 0) tryAdd(cur, cur - 1)
+      if (x + 1 < width) tryAdd(cur, cur + 1)
+      if (y > 0) tryAdd(cur, cur - width)
+      if (y + 1 < height) tryAdd(cur, cur + width)
+    }
+
+    if (count >= 2) {
+      const avgR = sumR / count
+      const avgG = sumG / count
+      const avgB = sumB / count
+      for (let i = 0; i < tail; i++) {
+        const idx = queue[i]
+        bufR[idx] = avgR
+        bufG[idx] = avgG
+        bufB[idx] = avgB
+      }
+    }
+  }
+}
+
+/**
  * Merges visually near-identical minor bead colors into dominant bead colors
  * while strictly protecting small high-contrast facial details (dark pupils/outlines,
  * pure highlights, and distinct saturated accent hues like eyes, blush, and lips).
@@ -951,9 +1043,11 @@ export function convertImageToBeadGrid(
     bufB[i] = b
   }
 
-  // In Cartoon Mode, flatten tiny intra-region shading noise BEFORE bead quantization so flat fur/skin stays spotless!
+  // In Cartoon Mode, smooth tiny local noise AND unify connected flat regions BEFORE bead quantization
+  // so smooth cartoon fur/skin/clothes never split into mottled two-tone camo speckles!
   if (options.cartoonMode) {
     applyCartoonEdgePreservingSmooth(bufR, bufG, bufB, emptyMask, width, height, 2)
+    flattenCartoonRegions(bufR, bufG, bufB, emptyMask, width, height)
   }
 
   // Optional 3x3 unsharp mask to crisp up eyes/edges on small pixel grids
