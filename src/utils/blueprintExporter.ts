@@ -434,7 +434,7 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
     : 26
   const marginX = 56
   const headerHeight = 134
-  const rulerSize = 38
+  const rulerSize = Math.max(44, Math.round(cellSize * 1.18))
   const gridPixelW = cols * cellSize
   const gridPixelH = rows * cellSize
 
@@ -528,65 +528,76 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
   ctx.fillStyle = '#FFFFFF'
   ctx.fillRect(gridLeft, gridTop, gridPixelW, gridPixelH)
 
-  // 4. Rulers (Top, Bottom, Left, Right) with global 1-based coordinates
+  // 4. Rulers (Top, Bottom, Left, Right) with bold, high-contrast 1, 2, 3... coordinates
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  const rulerFontSize = Math.min(14, Math.max(11, Math.floor(cellSize * 0.34)))
+  const rulerFontBase = Math.min(20, Math.max(13, Math.floor(cellSize * 0.42)))
 
   for (let lc = 0; lc < cols; lc++) {
     const globalCol = params.colStart + lc
-    const colLabel = String(globalCol + 1)
+    const colNum = globalCol + 1
+    const colLabel = String(colNum)
     const cx = gridLeft + lc * cellSize
     const isOverlap = params.overlapCol !== undefined && globalCol === params.overlapCol
-    const isMajor = (globalCol + 1) % 10 === 0
-    const isFive = (globalCol + 1) % 5 === 0
+    const isMajor = colNum % 10 === 0
+    const isFive = colNum % 5 === 0
+    const rFont = colNum >= 100 ? Math.max(11, rulerFontBase - 2) : rulerFontBase
 
-    // Top ruler cell
-    ctx.fillStyle = isOverlap ? '#FDE7DC' : isMajor ? '#EFE6DA' : '#F6F1EA'
+    // Top & Bottom ruler cells
+    ctx.fillStyle = isOverlap ? '#FDE7DC' : isMajor ? '#EAE0D2' : isFive ? '#F3ECE2' : '#FAF5EE'
     ctx.fillRect(cx, gridTop - rulerSize, cellSize, rulerSize)
-    // Bottom ruler cell
     ctx.fillRect(cx, gridTop + gridPixelH, cellSize, rulerSize)
 
-    ctx.strokeStyle = '#DFD5C7'
-    ctx.lineWidth = 0.8
+    ctx.strokeStyle = '#D5C7B6'
+    ctx.lineWidth = 1
     ctx.strokeRect(cx, gridTop - rulerSize, cellSize, rulerSize)
     ctx.strokeRect(cx, gridTop + gridPixelH, cellSize, rulerSize)
 
-    ctx.fillStyle = isOverlap ? '#C84B28' : isMajor ? '#2B221C' : isFive ? '#5C4F45' : '#8A7E74'
-    ctx.font = `${isMajor || isOverlap ? '700' : '500'} ${rulerFontSize}px "JetBrains Mono", "Consolas", monospace`
-    ctx.fillText(colLabel, cx + cellSize / 2, gridTop - rulerSize / 2)
-    ctx.fillText(colLabel, cx + cellSize / 2, gridTop + gridPixelH + rulerSize / 2)
+    ctx.fillStyle = isOverlap ? '#C84B28' : isMajor ? '#1D1510' : isFive ? '#332820' : '#4A3E34'
+    ctx.font = `${isMajor || isOverlap ? '800' : isFive ? '700' : '600'} ${rFont}px "JetBrains Mono", "Consolas", monospace`
+    ctx.fillText(colLabel, cx + cellSize / 2, gridTop - rulerSize / 2 + 0.5)
+    ctx.fillText(colLabel, cx + cellSize / 2, gridTop + gridPixelH + rulerSize / 2 + 0.5)
   }
 
   for (let lr = 0; lr < rows; lr++) {
     const globalRow = params.rowStart + lr
-    const rowLabel = String(globalRow + 1)
+    const rowNum = globalRow + 1
+    const rowLabel = String(rowNum)
     const cy = gridTop + lr * cellSize
     const isOverlap = params.overlapRow !== undefined && globalRow === params.overlapRow
-    const isMajor = (globalRow + 1) % 10 === 0
-    const isFive = (globalRow + 1) % 5 === 0
+    const isMajor = rowNum % 10 === 0
+    const isFive = rowNum % 5 === 0
+    const rFont = rowNum >= 100 ? Math.max(11, rulerFontBase - 2) : rulerFontBase
 
-    ctx.fillStyle = isOverlap ? '#FDE7DC' : isMajor ? '#EFE6DA' : '#F6F1EA'
+    ctx.fillStyle = isOverlap ? '#FDE7DC' : isMajor ? '#EAE0D2' : isFive ? '#F3ECE2' : '#FAF5EE'
     ctx.fillRect(gridLeft - rulerSize, cy, rulerSize, cellSize)
     ctx.fillRect(gridLeft + gridPixelW, cy, rulerSize, cellSize)
 
-    ctx.strokeStyle = '#DFD5C7'
-    ctx.lineWidth = 0.8
+    ctx.strokeStyle = '#D5C7B6'
+    ctx.lineWidth = 1
     ctx.strokeRect(gridLeft - rulerSize, cy, rulerSize, cellSize)
     ctx.strokeRect(gridLeft + gridPixelW, cy, rulerSize, cellSize)
 
-    ctx.fillStyle = isOverlap ? '#C84B28' : isMajor ? '#2B221C' : isFive ? '#5C4F45' : '#8A7E74'
-    ctx.font = `${isMajor || isOverlap ? '700' : '500'} ${rulerFontSize}px "JetBrains Mono", "Consolas", monospace`
-    ctx.fillText(rowLabel, gridLeft - rulerSize / 2, cy + cellSize / 2)
-    ctx.fillText(rowLabel, gridLeft + gridPixelW + rulerSize / 2, cy + cellSize / 2)
+    ctx.fillStyle = isOverlap ? '#C84B28' : isMajor ? '#1D1510' : isFive ? '#332820' : '#4A3E34'
+    ctx.font = `${isMajor || isOverlap ? '800' : isFive ? '700' : '600'} ${rFont}px "JetBrains Mono", "Consolas", monospace`
+    ctx.fillText(rowLabel, gridLeft - rulerSize / 2, cy + cellSize / 2 + 0.5)
+    ctx.fillText(rowLabel, gridLeft + gridPixelW + rulerSize / 2, cy + cellSize / 2 + 0.5)
   }
 
-  // Ruler corner boxes
-  ctx.fillStyle = '#EAE0D2'
+  // Ruler corner boxes + crisp outer ruler border
+  ctx.fillStyle = '#E6DACB'
   ctx.fillRect(gridLeft - rulerSize, gridTop - rulerSize, rulerSize, rulerSize)
   ctx.fillRect(gridLeft + gridPixelW, gridTop - rulerSize, rulerSize, rulerSize)
   ctx.fillRect(gridLeft - rulerSize, gridTop + gridPixelH, rulerSize, rulerSize)
   ctx.fillRect(gridLeft + gridPixelW, gridTop + gridPixelH, rulerSize, rulerSize)
+  ctx.strokeStyle = '#B9A996'
+  ctx.lineWidth = 1.6
+  ctx.strokeRect(
+    gridLeft - rulerSize,
+    gridTop - rulerSize,
+    gridPixelW + rulerSize * 2,
+    gridPixelH + rulerSize * 2
+  )
 
   // 5. Render Bead Cells & Crisp Color Codes
   const codeFontSize = Math.max(9, Math.floor(cellSize * 0.28))

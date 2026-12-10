@@ -269,7 +269,7 @@ const symmetryOptions: Array<{ id: SymmetryMode; label: string }> = [
         </label>
         <label class="check-row">
           <input type="checkbox" v-model="store.viewOptions.showRulers" />
-          <span>双向坐标标尺</span>
+          <span>四边数字坐标 (1,2,3...)</span>
         </label>
         <label class="check-row">
           <input type="checkbox" v-model="store.viewOptions.showCodes" />

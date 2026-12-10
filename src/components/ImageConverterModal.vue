@@ -237,23 +237,37 @@ function onSourceImageClick(e: MouseEvent) {
   store.showToast(`已吸取背景色 ${bgHex.value} 并启用纯色去背`, 'info')
 }
 
+let lastPreviewFrame = { pad: 0, gridW: 1, gridH: 1 }
+
 function drawResultToCanvas(
   canvas: HTMLCanvasElement,
   result: ConversionResult,
   targetBoxCss: number,
-  drawGrid: boolean
+  drawGrid: boolean,
+  trackBounds = false
 ) {
   const dpr = Math.min(2, window.devicePixelRatio || 1)
-  const targetBox = Math.round(targetBoxCss * dpr)
+  const rulerPad = Math.round(20 * dpr)
+  const targetBox = Math.round(targetBoxCss * dpr) - rulerPad * 2
   const cellPx = Math.max(3, Math.floor(targetBox / Math.max(result.width, result.height)))
-  canvas.width = result.width * cellPx
-  canvas.height = result.height * cellPx
+  const gridW = result.width * cellPx
+  const gridH = result.height * cellPx
+
+  canvas.width = gridW + rulerPad * 2
+  canvas.height = gridH + rulerPad * 2
+  if (trackBounds) {
+    lastPreviewFrame = { pad: rulerPad, gridW, gridH }
+  }
   const ctx = canvas.getContext('2d')
   if (!ctx) return
 
+  // 4-sided warm coordinate border frame
+  ctx.fillStyle = '#F6EFE4'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+
   // Pure white background for empty outer cells
   ctx.fillStyle = '#FFFFFF'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.fillRect(rulerPad, rulerPad, gridW, gridH)
 
   for (let y = 0; y < result.height; y++) {
     for (let x = 0; x < result.width; x++) {
@@ -262,7 +276,7 @@ function drawResultToCanvas(
       const bead = getBeadByCode(code)
       if (!bead) continue
       ctx.fillStyle = bead.effectType === '透明' ? '#E4F0F7' : bead.hex
-      ctx.fillRect(x * cellPx, y * cellPx, cellPx, cellPx)
+      ctx.fillRect(rulerPad + x * cellPx, rulerPad + y * cellPx, cellPx, cellPx)
     }
   }
 
@@ -272,14 +286,14 @@ function drawResultToCanvas(
     ctx.lineWidth = 1
     ctx.beginPath()
     for (let x = 0; x <= result.width; x++) {
-      const px = x * cellPx + 0.5
-      ctx.moveTo(px, 0)
-      ctx.lineTo(px, canvas.height)
+      const px = rulerPad + x * cellPx + 0.5
+      ctx.moveTo(px, rulerPad)
+      ctx.lineTo(px, rulerPad + gridH)
     }
     for (let y = 0; y <= result.height; y++) {
-      const py = y * cellPx + 0.5
-      ctx.moveTo(0, py)
-      ctx.lineTo(canvas.width, py)
+      const py = rulerPad + y * cellPx + 0.5
+      ctx.moveTo(rulerPad, py)
+      ctx.lineTo(rulerPad + gridW, py)
     }
     ctx.stroke()
 
@@ -287,30 +301,63 @@ function drawResultToCanvas(
     ctx.lineWidth = 1.2
     ctx.beginPath()
     for (let x = 10; x < result.width; x += 10) {
-      const px = x * cellPx + 0.5
-      ctx.moveTo(px, 0)
-      ctx.lineTo(px, canvas.height)
+      const px = rulerPad + x * cellPx + 0.5
+      ctx.moveTo(px, rulerPad)
+      ctx.lineTo(px, rulerPad + gridH)
     }
     for (let y = 10; y < result.height; y += 10) {
-      const py = y * cellPx + 0.5
-      ctx.moveTo(0, py)
-      ctx.lineTo(canvas.width, py)
+      const py = rulerPad + y * cellPx + 0.5
+      ctx.moveTo(rulerPad, py)
+      ctx.lineTo(rulerPad + gridW, py)
     }
     ctx.stroke()
   }
 
+  // Crisp 4-sided 1, 2, 3... coordinate ruler labels
+  const step = cellPx >= 14 * dpr ? 1 : cellPx >= 8 * dpr ? 2 : cellPx >= 4 * dpr ? 5 : 10
+  const fontPx = Math.max(9, Math.round(9.5 * dpr))
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+
+  for (let c = 0; c < result.width; c++) {
+    const num = c + 1
+    if (num !== 1 && num % step !== 0 && num !== result.width) continue
+    const cx = rulerPad + c * cellPx + cellPx / 2
+    const isMajor = num % 10 === 0
+    ctx.fillStyle = isMajor ? '#241B15' : '#6A5B4E'
+    ctx.font = `${isMajor ? '700' : '600'} ${fontPx}px "JetBrains Mono", Consolas, monospace`
+    ctx.fillText(String(num), cx, rulerPad / 2)
+    ctx.fillText(String(num), cx, rulerPad + gridH + rulerPad / 2)
+  }
+
+  for (let r = 0; r < result.height; r++) {
+    const num = r + 1
+    if (num !== 1 && num % step !== 0 && num !== result.height) continue
+    const cy = rulerPad + r * cellPx + cellPx / 2
+    const isMajor = num % 10 === 0
+    ctx.fillStyle = isMajor ? '#241B15' : '#6A5B4E'
+    ctx.font = `${isMajor ? '700' : '600'} ${fontPx}px "JetBrains Mono", Consolas, monospace`
+    ctx.fillText(String(num), rulerPad / 2, cy)
+    ctx.fillText(String(num), rulerPad + gridW + rulerPad / 2, cy)
+  }
+
+  // Crisp grid inner border & outer frame
+  ctx.strokeStyle = '#C8B8A6'
+  ctx.lineWidth = Math.max(1, dpr)
+  ctx.strokeRect(rulerPad, rulerPad, gridW, gridH)
+
   // Live Watermark Preview when enabled
   if (store.watermark.enabled && store.watermark.text.trim()) {
-    drawWatermarkOnRect(ctx, 0, 0, canvas.width, canvas.height, store.watermark)
+    drawWatermarkOnRect(ctx, rulerPad, rulerPad, gridW, gridH, store.watermark)
   }
 }
 
 function renderPreviewCanvas(result: ConversionResult) {
   if (previewCanvasRef.value) {
-    drawResultToCanvas(previewCanvasRef.value, result, 420, showPreviewGrid.value)
+    drawResultToCanvas(previewCanvasRef.value, result, 420, showPreviewGrid.value, true)
   }
   if (showZoomPreview.value && zoomPreviewCanvasRef.value) {
-    drawResultToCanvas(zoomPreviewCanvasRef.value, result, 720, showPreviewGrid.value)
+    drawResultToCanvas(zoomPreviewCanvasRef.value, result, 720, showPreviewGrid.value, false)
   }
 }
 
@@ -320,8 +367,14 @@ function onPreviewCanvasClick(e: MouseEvent) {
   if (!canvas || !res) return
 
   const rect = canvas.getBoundingClientRect()
-  const nx = Math.max(0, Math.min(0.9999, (e.clientX - rect.left) / rect.width))
-  const ny = Math.max(0, Math.min(0.9999, (e.clientY - rect.top) / rect.height))
+  const scaleX = canvas.width / Math.max(1, rect.width)
+  const scaleY = canvas.height / Math.max(1, rect.height)
+  const px = (e.clientX - rect.left) * scaleX - lastPreviewFrame.pad
+  const py = (e.clientY - rect.top) * scaleY - lastPreviewFrame.pad
+  if (px < 0 || py < 0 || px >= lastPreviewFrame.gridW || py >= lastPreviewFrame.gridH) return
+
+  const nx = Math.max(0, Math.min(0.9999, px / lastPreviewFrame.gridW))
+  const ny = Math.max(0, Math.min(0.9999, py / lastPreviewFrame.gridH))
   const gx = Math.floor(nx * res.width)
   const gy = Math.floor(ny * res.height)
   const code = res.grid[gy * res.width + gx]

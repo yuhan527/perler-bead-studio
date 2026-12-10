@@ -26,8 +26,10 @@ const panY = ref(50)
 
 const MIN_CELL = 2
 const MAX_CELL = 64
-const RULER_TOP = 26
-const RULER_LEFT = 32
+const RULER_TOP = 24
+const RULER_LEFT = 30
+const BOARD_RULER_TOP = 22
+const BOARD_RULER_SIDE = 26
 
 // Hysteresis thresholds around 14px to prevent flicker while zooming
 const TEXT_HIDE_THRESHOLD = 13
@@ -402,84 +404,202 @@ function drawGridAndRulers(ctx: CanvasRenderingContext2D) {
   ctx.strokeRect(ox, oy, bw, bh)
   ctx.restore()
 
-  // Synchronized Top X-Axis & Left Y-Axis Coordinate Rulers
+  // 4-Sided Board-Edge Coordinate Borders (1, 2, 3... hugging top/bottom/left/right of the bead board)
   if (opts.showRulers) {
     const rulerBg = getCssVar('--ruler-bg', '#f6efe4')
     const rulerBorder = getCssVar('--ruler-border', '#dfd2c0')
-    const rulerText = getCssVar('--ruler-text', '#7a6b5e')
-    const rulerMajor = getCssVar('--ruler-text-major', '#2d221b')
+    const rulerText = getCssVar('--ruler-text', '#5c4e43')
+    const rulerMajor = getCssVar('--ruler-text-major', '#241b15')
+    const step = cs >= 13 ? 1 : cs >= 8 ? 2 : cs >= 4.5 ? 5 : 10
+    const fRow = store.focusRow.value
 
-    // Top X ruler bar
+    ctx.save()
+    // Top & Bottom board border strips
     ctx.fillStyle = rulerBg
-    ctx.fillRect(0, 0, viewW.value, RULER_TOP)
-    // Left Y ruler bar
-    ctx.fillRect(0, 0, RULER_LEFT, viewH.value)
+    ctx.fillRect(ox, oy - BOARD_RULER_TOP, bw, BOARD_RULER_TOP)
+    ctx.fillRect(ox, oy + bh, bw, BOARD_RULER_TOP)
+    // Left & Right board border strips
+    ctx.fillRect(ox - BOARD_RULER_SIDE, oy, BOARD_RULER_SIDE, bh)
+    ctx.fillRect(ox + bw, oy, BOARD_RULER_SIDE, bh)
 
+    // 4 Corner boxes
+    ctx.fillStyle = isDark ? 'rgba(255, 240, 224, 0.08)' : '#ece2d4'
+    ctx.fillRect(ox - BOARD_RULER_SIDE, oy - BOARD_RULER_TOP, BOARD_RULER_SIDE, BOARD_RULER_TOP)
+    ctx.fillRect(ox + bw, oy - BOARD_RULER_TOP, BOARD_RULER_SIDE, BOARD_RULER_TOP)
+    ctx.fillRect(ox - BOARD_RULER_SIDE, oy + bh, BOARD_RULER_SIDE, BOARD_RULER_TOP)
+    ctx.fillRect(ox + bw, oy + bh, BOARD_RULER_SIDE, BOARD_RULER_TOP)
+
+    // Outer frame & inner divider lines
     ctx.strokeStyle = rulerBorder
     ctx.lineWidth = 1
-    ctx.beginPath()
-    ctx.moveTo(0, RULER_TOP + 0.5)
-    ctx.lineTo(viewW.value, RULER_TOP + 0.5)
-    ctx.moveTo(RULER_LEFT + 0.5, 0)
-    ctx.lineTo(RULER_LEFT + 0.5, viewH.value)
-    ctx.stroke()
+    ctx.strokeRect(
+      ox - BOARD_RULER_SIDE + 0.5,
+      oy - BOARD_RULER_TOP + 0.5,
+      bw + BOARD_RULER_SIDE * 2 - 1,
+      bh + BOARD_RULER_TOP * 2 - 1
+    )
 
-    const step = cs >= 20 ? 1 : cs >= 11 ? 2 : cs >= 6 ? 5 : 10
+    // Fine tick dividers on borders when zoomed enough
+    if (cs >= 8) {
+      ctx.beginPath()
+      for (let c = visLeft; c <= visRight; c++) {
+        const x = Math.round(ox + c * cs) + 0.5
+        ctx.moveTo(x, oy - BOARD_RULER_TOP)
+        ctx.lineTo(x, oy)
+        ctx.moveTo(x, oy + bh)
+        ctx.lineTo(x, oy + bh + BOARD_RULER_TOP)
+      }
+      for (let r = visTop; r <= visBottom; r++) {
+        const y = Math.round(oy + r * cs) + 0.5
+        ctx.moveTo(ox - BOARD_RULER_SIDE, y)
+        ctx.lineTo(ox, y)
+        ctx.moveTo(ox + bw, y)
+        ctx.lineTo(ox + bw + BOARD_RULER_SIDE, y)
+      }
+      ctx.stroke()
+    }
+
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
 
-    // X numbers
-    ctx.save()
-    ctx.beginPath()
-    ctx.rect(RULER_LEFT, 0, viewW.value - RULER_LEFT, RULER_TOP)
-    ctx.clip()
+    // Column numbers (1, 2, 3...) along Top & Bottom borders
     for (let c = Math.max(0, visLeft); c < Math.min(w, visRight); c++) {
       const num = c + 1
-      if (num !== 1 && num % step !== 0 && num !== w) continue
-      const cx = ox + c * cs + cs / 2
       const isHover = hoverCell.value?.x === c
+      if (!isHover && num !== 1 && num % step !== 0 && num !== w) continue
+      const cx = ox + c * cs + cs / 2
       const isMajor = num % 10 === 0
+      const isFive = num % 5 === 0
 
       if (isHover) {
-        ctx.fillStyle = 'rgba(217, 111, 73, 0.22)'
-        ctx.fillRect(ox + c * cs, 0, cs, RULER_TOP)
+        ctx.fillStyle = 'rgba(217, 111, 73, 0.24)'
+        ctx.fillRect(ox + c * cs, oy - BOARD_RULER_TOP, cs, BOARD_RULER_TOP)
+        ctx.fillRect(ox + c * cs, oy + bh, cs, BOARD_RULER_TOP)
+      } else if (isMajor) {
+        ctx.fillStyle = isDark ? 'rgba(255, 240, 224, 0.08)' : 'rgba(130, 102, 74, 0.12)'
+        ctx.fillRect(ox + c * cs, oy - BOARD_RULER_TOP, cs, BOARD_RULER_TOP)
+        ctx.fillRect(ox + c * cs, oy + bh, cs, BOARD_RULER_TOP)
       }
-      ctx.fillStyle = isHover ? '#D96F49' : isMajor ? rulerMajor : rulerText
-      ctx.font = `${isMajor || isHover ? '700' : '500'} 10px "JetBrains Mono", Consolas, monospace`
-      ctx.fillText(String(num), cx, RULER_TOP / 2 + 0.5)
-    }
-    ctx.restore()
 
-    // Y numbers
-    ctx.save()
-    ctx.beginPath()
-    ctx.rect(0, RULER_TOP, RULER_LEFT, viewH.value - RULER_TOP)
-    ctx.clip()
+      const fontPx = num >= 100 && cs < 19 ? 8.5 : cs >= 22 ? 11 : 9.5
+      ctx.fillStyle = isHover ? '#D96F49' : isMajor || isFive ? rulerMajor : rulerText
+      ctx.font = `${isMajor || isHover ? '700' : '600'} ${fontPx}px "JetBrains Mono", Consolas, monospace`
+      ctx.fillText(String(num), cx, oy - BOARD_RULER_TOP / 2 + 0.5)
+      ctx.fillText(String(num), cx, oy + bh + BOARD_RULER_TOP / 2 + 0.5)
+    }
+
+    // Row numbers (1, 2, 3...) along Left & Right borders
     for (let r = Math.max(0, visTop); r < Math.min(h, visBottom); r++) {
       const num = r + 1
-      if (num !== 1 && num % step !== 0 && num !== h) continue
-      const cy = oy + r * cs + cs / 2
       const isHover = hoverCell.value?.y === r
+      const isFocus = fRow === r
+      if (!isHover && !isFocus && num !== 1 && num % step !== 0 && num !== h) continue
+      const cy = oy + r * cs + cs / 2
       const isMajor = num % 10 === 0
+      const isFive = num % 5 === 0
 
-      if (isHover) {
-        ctx.fillStyle = 'rgba(217, 111, 73, 0.22)'
-        ctx.fillRect(0, oy + r * cs, RULER_LEFT, cs)
+      if (isHover || isFocus) {
+        ctx.fillStyle = isFocus ? 'rgba(217, 111, 73, 0.32)' : 'rgba(217, 111, 73, 0.24)'
+        ctx.fillRect(ox - BOARD_RULER_SIDE, oy + r * cs, BOARD_RULER_SIDE, cs)
+        ctx.fillRect(ox + bw, oy + r * cs, BOARD_RULER_SIDE, cs)
+      } else if (isMajor) {
+        ctx.fillStyle = isDark ? 'rgba(255, 240, 224, 0.08)' : 'rgba(130, 102, 74, 0.12)'
+        ctx.fillRect(ox - BOARD_RULER_SIDE, oy + r * cs, BOARD_RULER_SIDE, cs)
+        ctx.fillRect(ox + bw, oy + r * cs, BOARD_RULER_SIDE, cs)
       }
-      ctx.fillStyle = isHover ? '#D96F49' : isMajor ? rulerMajor : rulerText
-      ctx.font = `${isMajor || isHover ? '700' : '500'} 10px "JetBrains Mono", Consolas, monospace`
-      ctx.fillText(String(num), RULER_LEFT / 2, cy + 0.5)
+
+      const fontPx = num >= 100 ? 9 : cs >= 22 ? 11 : 9.5
+      ctx.fillStyle = isHover || isFocus ? '#D96F49' : isMajor || isFive ? rulerMajor : rulerText
+      ctx.font = `${isMajor || isHover || isFocus ? '700' : '600'} ${fontPx}px "JetBrains Mono", Consolas, monospace`
+      ctx.fillText(String(num), ox - BOARD_RULER_SIDE / 2, cy + 0.5)
+      ctx.fillText(String(num), ox + bw + BOARD_RULER_SIDE / 2, cy + 0.5)
     }
     ctx.restore()
 
-    // Corner label box
-    ctx.fillStyle = rulerBg
-    ctx.fillRect(0, 0, RULER_LEFT, RULER_TOP)
-    ctx.strokeStyle = rulerBorder
-    ctx.strokeRect(0.5, 0.5, RULER_LEFT, RULER_TOP)
-    ctx.fillStyle = rulerText
-    ctx.font = '700 9px "JetBrains Mono", Consolas, monospace'
-    ctx.fillText('X/Y', RULER_LEFT / 2, RULER_TOP / 2 + 0.5)
+    // Sticky Viewport Rulers: automatically appear ONLY when zoomed/panned so the board's own top/left border scrolls off-screen
+    const needStickyTop = oy - BOARD_RULER_TOP < 0
+    const needStickyLeft = ox - BOARD_RULER_SIDE < 0
+
+    if (needStickyTop) {
+      ctx.fillStyle = rulerBg
+      ctx.fillRect(0, 0, viewW.value, RULER_TOP)
+      ctx.strokeStyle = rulerBorder
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.moveTo(0, RULER_TOP + 0.5)
+      ctx.lineTo(viewW.value, RULER_TOP + 0.5)
+      ctx.stroke()
+
+      ctx.save()
+      const startX = needStickyLeft ? RULER_LEFT : 0
+      ctx.beginPath()
+      ctx.rect(startX, 0, viewW.value - startX, RULER_TOP)
+      ctx.clip()
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      for (let c = Math.max(0, visLeft); c < Math.min(w, visRight); c++) {
+        const num = c + 1
+        const isHover = hoverCell.value?.x === c
+        if (!isHover && num !== 1 && num % step !== 0 && num !== w) continue
+        const cx = ox + c * cs + cs / 2
+        const isMajor = num % 10 === 0
+        if (isHover) {
+          ctx.fillStyle = 'rgba(217, 111, 73, 0.22)'
+          ctx.fillRect(ox + c * cs, 0, cs, RULER_TOP)
+        }
+        ctx.fillStyle = isHover ? '#D96F49' : isMajor ? rulerMajor : rulerText
+        ctx.font = `${isMajor || isHover ? '700' : '600'} ${num >= 100 && cs < 19 ? 8.5 : 10}px "JetBrains Mono", Consolas, monospace`
+        ctx.fillText(String(num), cx, RULER_TOP / 2 + 0.5)
+      }
+      ctx.restore()
+    }
+
+    if (needStickyLeft) {
+      ctx.fillStyle = rulerBg
+      ctx.fillRect(0, 0, RULER_LEFT, viewH.value)
+      ctx.strokeStyle = rulerBorder
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.moveTo(RULER_LEFT + 0.5, 0)
+      ctx.lineTo(RULER_LEFT + 0.5, viewH.value)
+      ctx.stroke()
+
+      ctx.save()
+      const startY = needStickyTop ? RULER_TOP : 0
+      ctx.beginPath()
+      ctx.rect(0, startY, RULER_LEFT, viewH.value - startY)
+      ctx.clip()
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      for (let r = Math.max(0, visTop); r < Math.min(h, visBottom); r++) {
+        const num = r + 1
+        const isHover = hoverCell.value?.y === r
+        const isFocus = fRow === r
+        if (!isHover && !isFocus && num !== 1 && num % step !== 0 && num !== h) continue
+        const cy = oy + r * cs + cs / 2
+        const isMajor = num % 10 === 0
+        if (isHover || isFocus) {
+          ctx.fillStyle = 'rgba(217, 111, 73, 0.22)'
+          ctx.fillRect(0, oy + r * cs, RULER_LEFT, cs)
+        }
+        ctx.fillStyle = isHover || isFocus ? '#D96F49' : isMajor ? rulerMajor : rulerText
+        ctx.font = `${isMajor || isHover || isFocus ? '700' : '600'} 10px "JetBrains Mono", Consolas, monospace`
+        ctx.fillText(String(num), RULER_LEFT / 2, cy + 0.5)
+      }
+      ctx.restore()
+    }
+
+    if (needStickyTop && needStickyLeft) {
+      ctx.fillStyle = rulerBg
+      ctx.fillRect(0, 0, RULER_LEFT, RULER_TOP)
+      ctx.strokeStyle = rulerBorder
+      ctx.strokeRect(0.5, 0.5, RULER_LEFT, RULER_TOP)
+      ctx.fillStyle = rulerText
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.font = '700 9px "JetBrains Mono", Consolas, monospace'
+      ctx.fillText('X/Y', RULER_LEFT / 2, RULER_TOP / 2 + 0.5)
+    }
   }
 }
 
@@ -748,8 +868,8 @@ function renderTextLayerNow() {
   const oy = panY.value
   const grid = store.grid.value
 
-  const topClip = store.viewOptions.showRulers ? RULER_TOP : 0
-  const leftClip = store.viewOptions.showRulers ? RULER_LEFT : 0
+  const topClip = store.viewOptions.showRulers && oy - BOARD_RULER_TOP < 0 ? RULER_TOP : 0
+  const leftClip = store.viewOptions.showRulers && ox - BOARD_RULER_SIDE < 0 ? RULER_LEFT : 0
 
   // Viewport frustum culling
   const colStart = Math.max(0, Math.floor((leftClip - ox) / cs))
@@ -805,10 +925,10 @@ function scheduleTextRenderDebounced(clearImmediately = false) {
 
 // ==================== Viewport Fit & Zoom Helpers ====================
 function fitToScreen() {
-  const padLeft = store.viewOptions.showRulers ? RULER_LEFT + 20 : 24
-  const padTop = store.viewOptions.showRulers ? RULER_TOP + 20 : 24
-  const padRight = 24
-  const padBottom = 54
+  const padLeft = store.viewOptions.showRulers ? BOARD_RULER_SIDE + 20 : 24
+  const padTop = store.viewOptions.showRulers ? BOARD_RULER_TOP + 20 : 24
+  const padRight = store.viewOptions.showRulers ? BOARD_RULER_SIDE + 20 : 24
+  const padBottom = store.viewOptions.showRulers ? BOARD_RULER_TOP + 54 : 54
   const availW = Math.max(120, viewW.value - padLeft - padRight)
   const availH = Math.max(120, viewH.value - padTop - padBottom)
 
@@ -862,7 +982,9 @@ function clientToGrid(clientX: number, clientY: number): { x: number; y: number 
   const rect = el.getBoundingClientRect()
   const vx = clientX - rect.left
   const vy = clientY - rect.top
-  if (store.viewOptions.showRulers && (vx < RULER_LEFT || vy < RULER_TOP)) {
+  const stickyTopActive = store.viewOptions.showRulers && panY.value - BOARD_RULER_TOP < 0
+  const stickyLeftActive = store.viewOptions.showRulers && panX.value - BOARD_RULER_SIDE < 0
+  if ((stickyLeftActive && vx < RULER_LEFT) || (stickyTopActive && vy < RULER_TOP)) {
     return null
   }
   const gx = Math.floor((vx - panX.value) / cellSize.value)
