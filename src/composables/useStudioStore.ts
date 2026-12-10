@@ -178,9 +178,10 @@ function createStudioStore() {
     ...(savedDraft?.viewOptions ?? {})
   })
 
+  const hasSavedWatermarkText = Boolean(savedDraft?.watermark?.text?.trim())
   const watermark = reactive<WatermarkOptions>({
     ...defaultWatermarkOptions(),
-    ...(savedDraft?.watermark ?? {})
+    ...(hasSavedWatermarkText ? savedDraft?.watermark : {})
   })
 
   const theme = ref<ThemeMode>(detectInitialTheme())

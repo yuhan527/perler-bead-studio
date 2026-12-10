@@ -310,6 +310,55 @@ const symmetryOptions: Array<{ id: SymmetryMode; label: string }> = [
         </div>
       </div>
     </div>
+
+    <!-- Quick Watermark Control right on Canvas -->
+    <div class="section">
+      <div class="section-title">防盗水印与署名</div>
+      <label class="check-row">
+        <input type="checkbox" v-model="store.watermark.enabled" />
+        <span>开启图纸防盗水印</span>
+      </label>
+      <template v-if="store.watermark.enabled">
+        <input
+          v-model="store.watermark.text"
+          class="studio-input wm-quick-input"
+          type="text"
+          maxlength="40"
+          placeholder="小红书 @予玥"
+        />
+        <div class="pill-toggle full-pill">
+          <button
+            :class="{ active: store.watermark.mode === 'tile' }"
+            @click="store.watermark.mode = 'tile'"
+          >
+            斜铺
+          </button>
+          <button
+            :class="{ active: store.watermark.mode === 'corner' }"
+            @click="store.watermark.mode = 'corner'"
+          >
+            右下
+          </button>
+          <button
+            :class="{ active: store.watermark.mode === 'center' }"
+            @click="store.watermark.mode = 'center'"
+          >
+            居中
+          </button>
+        </div>
+        <div class="ref-slider-row">
+          <span>浓度</span>
+          <input
+            type="range"
+            min="0.04"
+            max="0.40"
+            step="0.01"
+            v-model.number="store.watermark.opacity"
+          />
+          <span class="mono">{{ Math.round(store.watermark.opacity * 100) }}%</span>
+        </div>
+      </template>
+    </div>
   </aside>
 </template>
 
@@ -570,5 +619,12 @@ const symmetryOptions: Array<{ id: SymmetryMode; label: string }> = [
   flex: 1;
   min-width: 0;
   accent-color: var(--accent);
+}
+
+.wm-quick-input {
+  width: 100%;
+  height: 28px;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 </style>
