@@ -140,17 +140,17 @@ const symmetryOptions: Array<{ id: SymmetryMode; label: string }> = [
           <AppIcon name="arrow-right" :size="14" />
         </button>
       </div>
-      <div class="row-3">
+      <div class="row-2">
         <button class="studio-btn small" title="整图左右镜像翻转" @click="store.flipHorizontal()">
           <AppIcon name="flip-h" :size="13" /> 左右镜像
         </button>
         <button class="studio-btn small" title="整图上下镜像翻转" @click="store.flipVertical()">
           <AppIcon name="flip-v" :size="13" /> 上下镜像
         </button>
-        <button class="studio-btn small" title="顺时针旋转 90°" @click="store.rotate90CW()">
-          <AppIcon name="rotate" :size="13" /> 90°
-        </button>
       </div>
+      <button class="studio-btn small full" title="顺时针旋转 90°" @click="store.rotate90CW()">
+        <AppIcon name="rotate" :size="13" /> 顺时针旋转 90°
+      </button>
     </div>
 
     <!-- Smart Cleanup -->

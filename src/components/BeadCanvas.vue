@@ -1322,6 +1322,7 @@ onBeforeUnmount(() => {
   background-color: var(--bg-canvas-stage);
   background-image: var(--dot-pattern);
   background-size: 16px 16px;
+  container-type: inline-size;
 }
 
 .highlight-banner {
@@ -1383,48 +1384,61 @@ onBeforeUnmount(() => {
 
 .canvas-hud {
   position: absolute;
-  left: 44px;
-  right: 12px;
-  bottom: 12px;
+  left: 38px;
+  right: 10px;
+  bottom: 10px;
   z-index: 15;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px;
   pointer-events: none;
 }
 
 .hud-group {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: 12px;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 10px;
   background: color-mix(in srgb, var(--bg-card) 92%, transparent);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-card);
   backdrop-filter: blur(8px);
   pointer-events: auto;
+  white-space: nowrap;
+  max-width: 100%;
 }
 
 .hud-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-primary);
-  padding: 0 4px;
+  padding: 0 3px;
+  white-space: nowrap;
 }
 
 .hud-chip.subtle {
   color: var(--text-muted);
   font-size: 11px;
+  white-space: nowrap;
 }
 
 .hud-hint {
   font-size: 11px;
   color: var(--text-muted);
-  padding: 0 4px;
+  padding: 0 3px;
+  white-space: nowrap;
+}
+
+@container (max-width: 680px) {
+  .hud-hint,
+  .hud-chip.subtle {
+    display: none;
+  }
 }
 
 .mini-swatch {
