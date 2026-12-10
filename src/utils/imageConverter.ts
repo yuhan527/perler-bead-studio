@@ -463,6 +463,11 @@ function applyUnsharpMask(
  * 3) In Cartoon Mode, mode-based dominant-color pooling + crisp dark-outline preservation
  *    (>= 14% dark pixels) keeps flat fills solid and outlines sharp without breaking.
  */
+interface DownsampleResult {
+  canvas: HTMLCanvasElement
+  strokeMask: Uint8Array | null
+}
+
 function highResMaskAndDownsample(
   img: HTMLImageElement,
   sx: number,
@@ -472,7 +477,7 @@ function highResMaskAndDownsample(
   dstW: number,
   dstH: number,
   options: ConvertOptions
-): HTMLCanvasElement {
+): DownsampleResult {
   const maxWorkEdge = 960
   const idealScale = Math.max(2, Math.min(8, Math.floor(Math.max(sw / dstW, sh / dstH))))
   const scale = Math.max(
@@ -511,12 +516,38 @@ function highResMaskAndDownsample(
     }
   }
 
-  // Step 1.5 (Cartoon/Illustration Mode): Detect high-res anti-aliased transition seam pixels
-  // on ALL 4 sides of any sharp color boundary (> 38 RGB) so fill voting ignores muddy edge halos!
+  // Step 1.5 (Cartoon/Illustration Mode):
+  // (A) 4-Axis Valley Stroke Detector: detects BOTH black ink AND colored line-art outlines
+  //     (such as warm rose-brown / coffee-brown outlines on pastel characters like LinaBell/Sanrio)
+  //     by finding thin darker valleys bounded by brighter pixels on both opposite sides!
+  // (B) 4-Neighbor Anti-Halation Seam Mask: excludes muddy transition pixels around edges from fill voting.
+  let highStrokeMask: Uint8Array | null = null
   let seamMask: Uint8Array | null = null
   if (options.cartoonMode) {
-    seamMask = new Uint8Array(workW * workH)
-    const seamSq = 38 * 38
+    const workTotal = workW * workH
+    highStrokeMask = new Uint8Array(workTotal)
+    seamMask = new Uint8Array(workTotal)
+    const lumaBuf = new Uint8Array(workTotal)
+
+    for (let i = 0; i < workTotal; i++) {
+      const off = i * 4
+      if (srcData[off + 3] < 128) {
+        // Treat removed outer background as bright backdrop so outer colored outlines pass valley test
+        lumaBuf[i] = 248
+      } else {
+        lumaBuf[i] = Math.round(
+          0.2126 * srcData[off] + 0.7152 * srcData[off + 1] + 0.0722 * srcData[off + 2]
+        )
+      }
+    }
+
+    const rStep = Math.max(3, Math.min(6, Math.round(scale * 0.75)))
+    const rStep2 = Math.max(2, Math.round(rStep * 0.6))
+    const getL = (x: number, y: number): number => {
+      if (x < 0 || x >= workW || y < 0 || y >= workH) return 248
+      return lumaBuf[y * workW + x]
+    }
+
     for (let py = 0; py < workH; py++) {
       for (let px = 0; px < workW; px++) {
         const idx = py * workW + px
@@ -525,9 +556,51 @@ function highResMaskAndDownsample(
         const r = srcData[off]
         const g = srcData[off + 1]
         const b = srcData[off + 2]
-        const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        const luma = lumaBuf[idx]
         const chroma = Math.max(r, g, b) - Math.min(r, g, b)
-        if (luma < 72 && chroma < 48) continue // dark ink is never discarded
+
+        // 1) Classic dark/black ink
+        if (luma < 72 && chroma < 48) {
+          highStrokeMask[idx] = 1
+          continue
+        }
+
+        // 2) Colored line-art outline (warm brown, rose-brown, maroon, dark navy, etc.):
+        //    must have moderate chroma (< 84), mid-dark luma (< 158), AND be a true 2-sided valley
+        if (luma < 158 && chroma < 84) {
+          const thresh = luma < 120 ? 28 : 38
+          const isValleyAt = (d: number): boolean => {
+            const lL = getL(px - d, py)
+            const lR = getL(px + d, py)
+            if (lL - luma >= thresh && lR - luma >= thresh) return true
+            const lU = getL(px, py - d)
+            const lD = getL(px, py + d)
+            if (lU - luma >= thresh && lD - luma >= thresh) return true
+            const lUL = getL(px - d, py - d)
+            const lDR = getL(px + d, py + d)
+            if (lUL - luma >= thresh && lDR - luma >= thresh) return true
+            const lUR = getL(px + d, py - d)
+            const lDL = getL(px - d, py + d)
+            if (lUR - luma >= thresh && lDL - luma >= thresh) return true
+            return false
+          }
+          if (isValleyAt(rStep) || isValleyAt(rStep2)) {
+            highStrokeMask[idx] = 1
+          }
+        }
+      }
+    }
+
+    const seamSq = 38 * 38
+    for (let py = 0; py < workH; py++) {
+      for (let px = 0; px < workW; px++) {
+        const idx = py * workW + px
+        if (highStrokeMask[idx] === 1) continue
+        const off = idx * 4
+        if (srcData[off + 3] < 128) continue
+        const r = srcData[off]
+        const g = srcData[off + 1]
+        const b = srcData[off + 2]
 
         const checkDiff = (nOff: number): boolean => {
           if (srcData[nOff + 3] < 128) return false
@@ -556,6 +629,7 @@ function highResMaskAndDownsample(
   const octx = outCanvas.getContext('2d', { willReadFrequently: true })!
   const outImg = octx.createImageData(dstW, dstH)
   const outData = outImg.data
+  const outStrokeMask = options.cartoonMode ? new Uint8Array(dstW * dstH) : null
 
   interface SoftCluster {
     count: number
@@ -566,15 +640,15 @@ function highResMaskAndDownsample(
     meanR: number
     meanG: number
     meanB: number
-    isDark: boolean
+    isStroke: boolean
   }
 
   const outlineRatio =
     options.outlineWeight === 'thin'
-      ? 0.46
+      ? 0.44
       : options.outlineWeight === 'bold'
-      ? 0.22
-      : 0.30
+      ? 0.2
+      : 0.28
 
   for (let dy = 0; dy < dstH; dy++) {
     const y0 = Math.floor((dy * workH) / dstH)
@@ -585,14 +659,14 @@ function highResMaskAndDownsample(
 
       let totalPx = 0
       let opaquePx = 0
-      let cleanNonDarkPx = 0
+      let cleanNonStrokePx = 0
       let sumR = 0
       let sumG = 0
       let sumB = 0
-      let darkPx = 0
-      let darkR = 0
-      let darkG = 0
-      let darkB = 0
+      let strokePx = 0
+      let strokeR = 0
+      let strokeG = 0
+      let strokeB = 0
       const clusters: SoftCluster[] | null = options.cartoonMode ? [] : null
 
       for (let py = y0; py < y1; py++) {
@@ -610,17 +684,15 @@ function highResMaskAndDownsample(
           sumB += b
 
           if (clusters) {
-            const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
-            const rgbChroma = Math.max(r, g, b) - Math.min(r, g, b)
-            const isDark = luma < 72 && rgbChroma < 48
-            const isClean = !isDark && (!seamMask || seamMask[pIdx] === 0)
-            if (isDark) {
-              darkPx++
-              darkR += r
-              darkG += g
-              darkB += b
+            const isStroke = highStrokeMask !== null && highStrokeMask[pIdx] === 1
+            const isClean = !isStroke && (!seamMask || seamMask[pIdx] === 0)
+            if (isStroke) {
+              strokePx++
+              strokeR += r
+              strokeG += g
+              strokeB += b
             } else if (isClean) {
-              cleanNonDarkPx++
+              cleanNonStrokePx++
             }
 
             // Boundary-free soft RGB clustering (radius 26) avoids 16-bin bit-shift flip-flopping
@@ -654,14 +726,15 @@ function highResMaskAndDownsample(
                 meanR: r,
                 meanG: g,
                 meanB: b,
-                isDark
+                isStroke
               })
             }
           }
         }
       }
 
-      const oOff = (dy * dstW + dx) * 4
+      const cellIdx = dy * dstW + dx
+      const oOff = cellIdx * 4
       // Cell is empty if foreground coverage is below threshold
       const coverageThresh = options.cartoonMode ? 0.35 : 0.44
       if (opaquePx < totalPx * coverageThresh) {
@@ -671,8 +744,8 @@ function highResMaskAndDownsample(
 
       if (clusters) {
         // Prefer clean non-seam interior pixels whenever at least 2 exist, eliminating muddy AA halos!
-        const useCleanWeight = cleanNonDarkPx >= 2
-        const nonDarkDenom = Math.max(1, useCleanWeight ? cleanNonDarkPx : opaquePx - darkPx)
+        const useCleanWeight = cleanNonStrokePx >= 2
+        const nonStrokeDenom = Math.max(1, useCleanWeight ? cleanNonStrokePx : opaquePx - strokePx)
         let vividAccent: SoftCluster | null = null
         let bestFill: SoftCluster | null = null
         let bestFillScore = -1
@@ -680,12 +753,12 @@ function highResMaskAndDownsample(
 
         for (let ci = 0; ci < clusters.length; ci++) {
           const cl = clusters[ci]
-          if (cl.isDark) continue
+          if (cl.isStroke) continue
           const score = useCleanWeight ? cl.cleanCount : cl.count
           if (score <= 0) continue
           const chroma =
             Math.max(cl.meanR, cl.meanG, cl.meanB) - Math.min(cl.meanR, cl.meanG, cl.meanB)
-          if (chroma >= 42 && score >= nonDarkDenom * 0.34 && score > bestVividScore) {
+          if (chroma >= 42 && score >= nonStrokeDenom * 0.34 && score > bestVividScore) {
             bestVividScore = score
             vividAccent = cl
           }
@@ -695,13 +768,14 @@ function highResMaskAndDownsample(
           }
         }
 
-        // Preserve crisp dark line-art outlines unless a strong vivid accent (like green eyes) fills the cell
-        const effectiveOutlineRatio = vividAccent ? Math.max(outlineRatio, 0.48) : outlineRatio
-        if (darkPx >= Math.max(1, opaquePx * effectiveOutlineRatio)) {
-          outData[oOff] = Math.round(darkR / darkPx)
-          outData[oOff + 1] = Math.round(darkG / darkPx)
-          outData[oOff + 2] = Math.round(darkB / darkPx)
+        // Preserve crisp line-art outlines (black OR warm brown/colored!) unless a strong vivid accent fills the cell
+        const effectiveOutlineRatio = vividAccent ? Math.max(outlineRatio, 0.46) : outlineRatio
+        if (strokePx >= Math.max(1, opaquePx * effectiveOutlineRatio)) {
+          outData[oOff] = Math.round(strokeR / strokePx)
+          outData[oOff + 1] = Math.round(strokeG / strokePx)
+          outData[oOff + 2] = Math.round(strokeB / strokePx)
           outData[oOff + 3] = 255
+          if (outStrokeMask) outStrokeMask[cellIdx] = 1
           continue
         }
 
@@ -723,7 +797,7 @@ function highResMaskAndDownsample(
   }
 
   octx.putImageData(outImg, 0, 0)
-  return outCanvas
+  return { canvas: outCanvas, strokeMask: outStrokeMask }
 }
 
 /**
@@ -810,6 +884,7 @@ function flattenCartoonRegions(
   bufG: Float32Array,
   bufB: Float32Array,
   emptyMask: Uint8Array,
+  strokeMask: Uint8Array | null,
   width: number,
   height: number
 ): void {
@@ -819,7 +894,8 @@ function flattenCartoonRegions(
   const neighborMaxSq = 22 * 22
   const regionMaxSq = 34 * 34
 
-  const isDarkInk = (idx: number): boolean => {
+  const isOutlineWall = (idx: number): boolean => {
+    if (strokeMask && strokeMask[idx] === 1) return true
     const r = bufR[idx]
     const g = bufG[idx]
     const b = bufB[idx]
@@ -828,13 +904,14 @@ function flattenCartoonRegions(
     return luma < 74 && chroma < 48
   }
 
-  // Unify all dark cartoon outline ink pixels so outlines never split into 4-5 muddy dark greys/blues
+  // Unify outline stroke pixels (black OR warm brown!) within RGB<=40 of the dominant outline color
+  // so outlines stay crisp & consistent without splitting into 4-5 mottled edge tones
   let inkCount = 0
   let inkR = 0
   let inkG = 0
   let inkB = 0
   for (let i = 0; i < total; i++) {
-    if (emptyMask[i] === 1 || !isDarkInk(i)) continue
+    if (emptyMask[i] === 1 || !isOutlineWall(i)) continue
     inkCount++
     inkR += bufR[i]
     inkG += bufG[i]
@@ -845,11 +922,11 @@ function flattenCartoonRegions(
     const mG = inkG / inkCount
     const mB = inkB / inkCount
     for (let i = 0; i < total; i++) {
-      if (emptyMask[i] === 1 || !isDarkInk(i)) continue
+      if (emptyMask[i] === 1 || !isOutlineWall(i)) continue
       const dr = bufR[i] - mR
       const dg = bufG[i] - mG
       const db = bufB[i] - mB
-      if (dr * dr + dg * dg + db * db <= 36 * 36) {
+      if (dr * dr + dg * dg + db * db <= 42 * 42) {
         bufR[i] = mR
         bufG[i] = mG
         bufB[i] = mB
@@ -858,7 +935,7 @@ function flattenCartoonRegions(
   }
 
   for (let seed = 0; seed < total; seed++) {
-    if (visited[seed] || emptyMask[seed] === 1 || isDarkInk(seed)) continue
+    if (visited[seed] || emptyMask[seed] === 1 || isOutlineWall(seed)) continue
 
     let head = 0
     let tail = 0
@@ -871,7 +948,7 @@ function flattenCartoonRegions(
     let count = 1
 
     const tryAdd = (curIdx: number, nIdx: number) => {
-      if (visited[nIdx] || emptyMask[nIdx] === 1 || isDarkInk(nIdx)) return
+      if (visited[nIdx] || emptyMask[nIdx] === 1 || isOutlineWall(nIdx)) return
       const drN = bufR[nIdx] - bufR[curIdx]
       const dgN = bufG[nIdx] - bufG[curIdx]
       const dbN = bufB[nIdx] - bufB[curIdx]
@@ -1042,6 +1119,8 @@ export function convertImageToBeadGrid(
   const srcAspect = crop.sw / Math.max(1, crop.sh)
   const dstAspect = width / Math.max(1, height)
 
+  let alignedStrokeMask: Uint8Array | null = options.cartoonMode ? new Uint8Array(width * height) : null
+
   if (options.fitMode === 'cover') {
     let sx = crop.sx
     let sy = crop.sy
@@ -1056,7 +1135,16 @@ export function convertImageToBeadGrid(
     }
     const stepped = highResMaskAndDownsample(img, sx, sy, sw, sh, width, height, options)
     ctx.imageSmoothingEnabled = false
-    ctx.drawImage(stepped, 0, 0, stepped.width, stepped.height, 0, 0, width, height)
+    ctx.drawImage(stepped.canvas, 0, 0, stepped.canvas.width, stepped.canvas.height, 0, 0, width, height)
+    if (alignedStrokeMask && stepped.strokeMask) {
+      for (let y = 0; y < height; y++) {
+        const syM = options.mirrorV ? height - 1 - y : y
+        for (let x = 0; x < width; x++) {
+          const sxM = options.mirrorH ? width - 1 - x : x
+          alignedStrokeMask[y * width + x] = stepped.strokeMask[syM * width + sxM]
+        }
+      }
+    }
   } else {
     let dx = 0
     let dy = 0
@@ -1080,7 +1168,16 @@ export function convertImageToBeadGrid(
       options
     )
     ctx.imageSmoothingEnabled = false
-    ctx.drawImage(stepped, 0, 0, stepped.width, stepped.height, dx, dy, dw, dh)
+    ctx.drawImage(stepped.canvas, 0, 0, stepped.canvas.width, stepped.canvas.height, dx, dy, dw, dh)
+    if (alignedStrokeMask && stepped.strokeMask) {
+      for (let ly = 0; ly < dh; ly++) {
+        const ty = options.mirrorV ? height - 1 - (dy + ly) : dy + ly
+        for (let lx = 0; lx < dw; lx++) {
+          const tx = options.mirrorH ? width - 1 - (dx + lx) : dx + lx
+          alignedStrokeMask[ty * width + tx] = stepped.strokeMask[ly * dw + lx]
+        }
+      }
+    }
   }
   ctx.restore()
 
@@ -1130,7 +1227,7 @@ export function convertImageToBeadGrid(
   // so smooth cartoon fur/skin/clothes never split into mottled two-tone camo speckles!
   if (options.cartoonMode) {
     applyCartoonEdgePreservingSmooth(bufR, bufG, bufB, emptyMask, width, height, 2)
-    flattenCartoonRegions(bufR, bufG, bufB, emptyMask, width, height)
+    flattenCartoonRegions(bufR, bufG, bufB, emptyMask, alignedStrokeMask, width, height)
   }
 
   // Optional 3x3 unsharp mask to crisp up eyes/edges on small pixel grids
@@ -1212,12 +1309,14 @@ export function convertImageToBeadGrid(
   }
 
   // Post-pass 2: In Cartoon Flat-Color Mode, clean up isolated 1-bead AND 2-bead stray speckles automatically
+  // (while protecting detected line-art stroke cells so thin colored outlines never break!)
   if (options.cartoonMode) {
     const { deltas } = computeDenoiseDeltas(grid, width, height)
     for (let i = 0; i < deltas.length; i++) {
+      if (alignedStrokeMask && alignedStrokeMask[deltas[i].index] === 1) continue
       grid[deltas[i].index] = deltas[i].next
     }
-    cleanupTwoBeadSpeckles(grid, width, height)
+    cleanupTwoBeadSpeckles(grid, alignedStrokeMask, width, height)
   }
 
   // Recount exact final stats after consolidation/denoise
@@ -1247,6 +1346,7 @@ export function convertImageToBeadGrid(
  */
 function cleanupTwoBeadSpeckles(
   grid: Array<string | null>,
+  strokeMask: Uint8Array | null,
   width: number,
   height: number
 ): void {
@@ -1255,6 +1355,7 @@ function cleanupTwoBeadSpeckles(
 
   for (let i = 0; i < total; i++) {
     if (visited[i]) continue
+    if (strokeMask && strokeMask[i] === 1) continue
     const code = grid[i]
     if (!code) continue
     const bead = getBeadByCode(code)
