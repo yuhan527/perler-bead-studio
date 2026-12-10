@@ -36,6 +36,7 @@ defineProps<{
     | 'layers'
     | 'hand'
     | 'menu'
+    | 'clock'
   size?: number
 }>()
 </script>
@@ -218,6 +219,10 @@ defineProps<{
       <line x1="4" x2="20" y1="6" y2="6" />
       <line x1="4" x2="20" y1="12" y2="12" />
       <line x1="4" x2="20" y1="18" y2="18" />
+    </template>
+    <template v-else-if="name === 'clock'">
+      <circle cx="12" cy="12" r="9" />
+      <polyline points="12 7 12 12 15.5 14" />
     </template>
   </svg>
 </template>

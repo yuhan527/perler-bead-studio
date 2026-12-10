@@ -186,3 +186,20 @@ export interface TileSpec {
   overlapRow?: number // 0-based index of shared boundary row
   filename: string
 }
+
+export type HistoryRecordSource = 'manual' | 'auto-convert' | 'auto-export'
+
+export interface SavedBlueprintRecord {
+  id: string
+  title: string
+  width: number
+  height: number
+  paletteSeries: PaletteSeries
+  totalBeads: number
+  uniqueColors: number
+  cells: Array<[number, string]>
+  completedCodes: string[]
+  thumbnailDataUrl: string
+  savedAt: number
+  source: HistoryRecordSource
+}

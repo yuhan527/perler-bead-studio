@@ -13,6 +13,7 @@ const emit = defineEmits<{
   (e: 'open-resize'): void
   (e: 'open-converter'): void
   (e: 'open-export'): void
+  (e: 'open-history'): void
 }>()
 
 const store = useStudioStore()
@@ -42,6 +43,7 @@ async function handleQuickDirectExport(mirrorH = false) {
         : '已直接导出普通版超清完整图纸 (PNG)',
       'success'
     )
+    void store.saveCurrentToHistory('auto-export', true)
   } catch (err) {
     store.showToast(err instanceof Error ? err.message : '整图导出失败', 'warning')
   } finally {
@@ -181,6 +183,18 @@ async function onJsonFileSelected(e: Event) {
       </button>
 
       <div class="divider" />
+
+      <button
+        class="studio-btn"
+        title="查看或恢复本地历史图纸库（支持缩略图预览与备份）"
+        @click="emit('open-history')"
+      >
+        <AppIcon name="clock" :size="14" />
+        <span>历史记录</span>
+        <span v-if="store.historyRecords.value.length > 0" class="hist-badge mono">
+          {{ store.historyRecords.value.length }}
+        </span>
+      </button>
 
       <button class="studio-btn" title="导入 .json 工程文件" @click="triggerImportJson">
         <AppIcon name="upload" :size="14" />
@@ -328,6 +342,15 @@ async function onJsonFileSelected(e: Event) {
 .effect-filter-toggle input {
   accent-color: var(--accent);
   margin: 0;
+}
+
+.hist-badge {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
 }
 
 @media (max-width: 1240px) {

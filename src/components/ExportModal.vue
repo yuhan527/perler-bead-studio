@@ -66,6 +66,7 @@ async function handleFullExport(overrideMirrorH?: boolean) {
         : '已导出普通版超清完整图纸 (PNG)',
       'success'
     )
+    void store.saveCurrentToHistory('auto-export', true)
   } catch (err) {
     store.showToast(err instanceof Error ? err.message : '整图导出失败', 'warning')
   } finally {
@@ -95,6 +96,7 @@ async function handleTileZipExport(includeMerged = false) {
         : `已打包下载 ${tileSpecs.value.length} 张分板图纸 (.zip)`,
       'success'
     )
+    void store.saveCurrentToHistory('auto-export', true)
   } catch (err) {
     store.showToast(err instanceof Error ? err.message : '分块打包失败', 'warning')
   } finally {

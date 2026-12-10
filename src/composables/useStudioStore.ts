@@ -4,8 +4,10 @@ import type {
   BomSortMode,
   CellDelta,
   HistoryEntry,
+  HistoryRecordSource,
   PaletteSeries,
   ResizeStrategy,
+  SavedBlueprintRecord,
   SymmetryMode,
   ThemeMode,
   ToolType,
@@ -36,6 +38,12 @@ import {
   saveDraftToStorage,
   sparseCellsToGrid
 } from '../utils/projectStorage'
+import {
+  deleteBlueprintRecord,
+  generateBlueprintThumbnail,
+  listBlueprintRecords,
+  putBlueprintRecord
+} from '../utils/historyDb'
 
 const MAX_HISTORY_STEPS = 50
 const MAX_RECENT_COLORS = 14
@@ -170,6 +178,133 @@ function createStudioStore() {
   // Memory-only incremental Undo / Redo Stacks (NEVER written to LocalStorage)
   const undoStack = shallowRef<HistoryEntry[]>([])
   const redoStack = shallowRef<HistoryEntry[]>([])
+
+  // Persistent IndexedDB Local Blueprint History Library
+  const historyRecords = shallowRef<SavedBlueprintRecord[]>([])
+
+  async function refreshHistory() {
+    try {
+      historyRecords.value = await listBlueprintRecords()
+    } catch (err) {
+      console.warn('IndexedDB history load skipped:', err)
+    }
+  }
+  void refreshHistory()
+
+  async function saveSnapshotToHistory(params: {
+    title: string
+    width: number
+    height: number
+    paletteSeries: PaletteSeries
+    grid: ReadonlyArray<string | null>
+    completedCodes?: string[]
+    source: HistoryRecordSource
+    silent?: boolean
+  }) {
+    const cells = gridToSparseCells(params.grid)
+    if (cells.length === 0) {
+      if (!params.silent) showToast('当前画布为空，暂无法存入历史记录', 'warning')
+      return
+    }
+    const unique = new Set(cells.map((c) => c[1]))
+    const now = Date.now()
+
+    // Deduplicate rapid auto-saves of the exact same blueprint within 15 seconds
+    let id = `bp_${now}_${Math.random().toString(36).slice(2, 7)}`
+    if (params.source !== 'manual') {
+      const latest = historyRecords.value[0]
+      if (
+        latest &&
+        latest.source === params.source &&
+        latest.title === params.title &&
+        latest.width === params.width &&
+        latest.height === params.height &&
+        latest.totalBeads === cells.length &&
+        now - latest.savedAt < 15000
+      ) {
+        id = latest.id
+      }
+    }
+
+    const record: SavedBlueprintRecord = {
+      id,
+      title: params.title.trim() || '未命名拼豆图纸',
+      width: params.width,
+      height: params.height,
+      paletteSeries: params.paletteSeries,
+      totalBeads: cells.length,
+      uniqueColors: unique.size,
+      cells,
+      completedCodes: params.completedCodes ?? [],
+      thumbnailDataUrl: generateBlueprintThumbnail(params.width, params.height, params.grid),
+      savedAt: now,
+      source: params.source
+    }
+
+    try {
+      await putBlueprintRecord(record)
+      await refreshHistory()
+      if (!params.silent) {
+        showToast(`已存入历史图纸库：${record.title}`, 'success')
+      }
+    } catch (err) {
+      if (!params.silent) {
+        showToast(err instanceof Error ? err.message : '保存历史记录失败', 'warning')
+      }
+    }
+  }
+
+  async function saveCurrentToHistory(source: HistoryRecordSource = 'manual', silent = false) {
+    await saveSnapshotToHistory({
+      title: title.value,
+      width: width.value,
+      height: height.value,
+      paletteSeries: paletteSeries.value,
+      grid: grid.value,
+      completedCodes: Array.from(completedCodes.value),
+      source,
+      silent
+    })
+  }
+
+  function restoreFromHistory(record: SavedBlueprintRecord) {
+    const restoredGrid = sparseCellsToGrid(record.cells, record.width, record.height)
+    loadProjectData({
+      title: record.title,
+      width: record.width,
+      height: record.height,
+      paletteSeries: record.paletteSeries,
+      grid: restoredGrid,
+      completedCodes: record.completedCodes
+    })
+  }
+
+  async function renameHistoryItem(id: string, newTitle: string) {
+    const trimmed = newTitle.trim()
+    if (!trimmed) return
+    const target = historyRecords.value.find((r) => r.id === id)
+    if (!target) return
+    await putBlueprintRecord({ ...target, title: trimmed })
+    await refreshHistory()
+    showToast(`已重命名为：${trimmed}`, 'success')
+  }
+
+  async function deleteHistoryItem(id: string) {
+    await deleteBlueprintRecord(id)
+    await refreshHistory()
+    showToast('已删除该条历史图纸', 'info')
+  }
+
+  async function importHistoryRecords(records: SavedBlueprintRecord[]) {
+    for (const r of records) {
+      const thumb =
+        r.thumbnailDataUrl ||
+        generateBlueprintThumbnail(r.width, r.height, sparseCellsToGrid(r.cells, r.width, r.height))
+      await putBlueprintRecord({ ...r, thumbnailDataUrl: thumb })
+    }
+    await refreshHistory()
+    showToast(`已成功导入 ${records.length} 张历史图纸`, 'success')
+  }
 
   // Toast feedback
   const toasts = ref<ToastMessage[]>([])
@@ -629,6 +764,7 @@ function createStudioStore() {
     })
     bumpGrid(null)
     showToast(`图片图纸已导入画布 (${newW}×${newH})`, 'success')
+    void saveCurrentToHistory('auto-convert', true)
   }
 
   function loadProjectData(data: {
@@ -758,6 +894,14 @@ function createStudioStore() {
     redoStack,
     canUndo,
     canRedo,
+    historyRecords,
+    refreshHistory,
+    saveCurrentToHistory,
+    saveSnapshotToHistory,
+    restoreFromHistory,
+    renameHistoryItem,
+    deleteHistoryItem,
+    importHistoryRecords,
     activePalette,
     matchingPalette,
     boardStats,

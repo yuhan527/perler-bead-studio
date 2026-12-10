@@ -397,6 +397,15 @@ async function handleDirectExportPng(forceMirrorH = false) {
         : '已直接导出普通版超清图纸 (PNG)',
       'success'
     )
+    void store.saveSnapshotToHistory({
+      title: store.title.value,
+      width: lastResult.value.width,
+      height: lastResult.value.height,
+      paletteSeries: opts.paletteSeries,
+      grid: lastResult.value.grid,
+      source: 'auto-export',
+      silent: true
+    })
   } catch (err) {
     store.showToast(err instanceof Error ? err.message : '直接导出图纸失败', 'warning')
   } finally {

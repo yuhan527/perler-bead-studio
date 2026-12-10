@@ -9,6 +9,7 @@ import BomPanel from './components/BomPanel.vue'
 import ResizeModal from './components/ResizeModal.vue'
 import ImageConverterModal from './components/ImageConverterModal.vue'
 import ExportModal from './components/ExportModal.vue'
+import HistoryModal from './components/HistoryModal.vue'
 import AppIcon from './components/AppIcon.vue'
 
 const store = useStudioStore()
@@ -16,6 +17,7 @@ const store = useStudioStore()
 const showResizeModal = ref(false)
 const showConverterModal = ref(false)
 const showExportModal = ref(false)
+const showHistoryModal = ref(false)
 
 // Mobile bottom drawer state (<= 860px)
 type MobileSheetTab = 'tools' | 'palette' | 'bom' | null
@@ -53,6 +55,7 @@ watch(
       @open-resize="showResizeModal = true"
       @open-converter="showConverterModal = true"
       @open-export="showExportModal = true"
+      @open-history="showHistoryModal = true"
     />
 
     <main class="studio-workspace">
@@ -214,6 +217,7 @@ watch(
     <ResizeModal v-if="showResizeModal" @close="showResizeModal = false" />
     <ImageConverterModal v-if="showConverterModal" @close="showConverterModal = false" />
     <ExportModal v-if="showExportModal" @close="showExportModal = false" />
+    <HistoryModal v-if="showHistoryModal" @close="showHistoryModal = false" />
 
     <!-- Floating Toast Notifications -->
     <div class="toast-stack" aria-live="polite">
