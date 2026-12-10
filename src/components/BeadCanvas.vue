@@ -23,7 +23,7 @@ const cellSize = ref(16)
 const panX = ref(60)
 const panY = ref(50)
 
-const MIN_CELL = 4
+const MIN_CELL = 2
 const MAX_CELL = 64
 const RULER_TOP = 26
 const RULER_LEFT = 32
@@ -64,12 +64,14 @@ let lastDrawY = -1
 // Map<cellIndex, originalPrevCode> for deduplicated incremental delta recording per stroke
 const strokeOriginalMap = new Map<number, string | null>()
 
-// ==================== Offscreen Caches (Zero 10,816-cell full redraw on pan/zoom/highlight) ====================
-const BEAD_CACHE_CELL = 24
+// ==================== Offscreen Caches (Zero full redraw on pan/zoom/highlight, up to 208x208) ====================
+const BEAD_CACHE_CELL_STD = 24
+const BEAD_CACHE_CELL_LARGE = 16
 let offscreenBaseCanvas: HTMLCanvasElement | null = null
 let offscreenBaseStyle: 'flat' | 'bead' | null = null
 let offscreenBaseW = 0
 let offscreenBaseH = 0
+let offscreenBaseUnit = 1
 let offscreenTheme: string | null = null
 const beadSpriteCache = new Map<string, HTMLCanvasElement>()
 
@@ -100,18 +102,19 @@ function getCssVar(name: string, fallback: string): string {
   return val || fallback
 }
 
-function getBeadSprite(code: string): HTMLCanvasElement | null {
-  let sprite = beadSpriteCache.get(code)
+function getBeadSprite(code: string, unit: number): HTMLCanvasElement | null {
+  const cacheKey = `${code}@${unit}`
+  let sprite = beadSpriteCache.get(cacheKey)
   if (sprite) return sprite
   const bead = getBeadByCode(code)
   if (!bead) return null
   sprite = document.createElement('canvas')
-  sprite.width = BEAD_CACHE_CELL
-  sprite.height = BEAD_CACHE_CELL
+  sprite.width = unit
+  sprite.height = unit
   const sctx = sprite.getContext('2d')
   if (!sctx) return null
-  drawMeltedBeadCell(sctx, 0, 0, BEAD_CACHE_CELL, bead)
-  beadSpriteCache.set(code, sprite)
+  drawMeltedBeadCell(sctx, 0, 0, unit, bead)
+  beadSpriteCache.set(cacheKey, sprite)
   return sprite
 }
 
@@ -123,7 +126,8 @@ function ensureOffscreenBase(dirtyIndices: number[] | null) {
   const h = store.height.value
   const style = store.viewOptions.renderStyle
   const theme = store.theme.value
-  const unit = style === 'bead' ? BEAD_CACHE_CELL : 1
+  const beadUnit = Math.max(w, h) > 120 ? BEAD_CACHE_CELL_LARGE : BEAD_CACHE_CELL_STD
+  const unit = style === 'bead' ? beadUnit : 1
   const targetW = w * unit
   const targetH = h * unit
 
@@ -132,6 +136,7 @@ function ensureOffscreenBase(dirtyIndices: number[] | null) {
     offscreenBaseStyle !== style ||
     offscreenBaseW !== w ||
     offscreenBaseH !== h ||
+    offscreenBaseUnit !== unit ||
     offscreenTheme !== theme ||
     dirtyIndices === null
 
@@ -145,6 +150,7 @@ function ensureOffscreenBase(dirtyIndices: number[] | null) {
     offscreenBaseStyle = style
     offscreenBaseW = w
     offscreenBaseH = h
+    offscreenBaseUnit = unit
     offscreenTheme = theme
   }
 
@@ -170,17 +176,17 @@ function ensureOffscreenBase(dirtyIndices: number[] | null) {
         ctx.fillRect(x, y, 1, 1)
       }
     } else {
-      const px = x * BEAD_CACHE_CELL
-      const py = y * BEAD_CACHE_CELL
+      const px = x * unit
+      const py = y * unit
       ctx.fillStyle = canvasBg
-      ctx.fillRect(px, py, BEAD_CACHE_CELL, BEAD_CACHE_CELL)
+      ctx.fillRect(px, py, unit, unit)
       if (!code) {
         ctx.fillStyle = emptyDot
         ctx.beginPath()
-        ctx.arc(px + BEAD_CACHE_CELL / 2, py + BEAD_CACHE_CELL / 2, 1.8, 0, Math.PI * 2)
+        ctx.arc(px + unit / 2, py + unit / 2, Math.max(1.2, unit * 0.075), 0, Math.PI * 2)
         ctx.fill()
       } else {
-        const sprite = getBeadSprite(code)
+        const sprite = getBeadSprite(code, unit)
         if (sprite) {
           ctx.drawImage(sprite, px, py)
         }

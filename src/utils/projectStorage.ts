@@ -60,9 +60,9 @@ export function loadDraftFromStorage(): StudioDraftV1 | null {
       typeof parsed.width !== 'number' ||
       typeof parsed.height !== 'number' ||
       parsed.width < 1 ||
-      parsed.width > 104 ||
+      parsed.width > 208 ||
       parsed.height < 1 ||
-      parsed.height > 104 ||
+      parsed.height > 208 ||
       !Array.isArray(parsed.cells)
     ) {
       return null
@@ -108,9 +108,9 @@ export function parseProjectJson(rawText: string): {
     typeof parsed.width !== 'number' ||
     typeof parsed.height !== 'number' ||
     parsed.width < 1 ||
-    parsed.width > 104 ||
+    parsed.width > 208 ||
     parsed.height < 1 ||
-    parsed.height > 104 ||
+    parsed.height > 208 ||
     !Array.isArray(parsed.cells)
   ) {
     throw new Error('无效的拼豆图纸工程文件格式，请确认文件来自本工作台。')

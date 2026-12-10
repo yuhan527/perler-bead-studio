@@ -288,8 +288,8 @@ async function handlePurePixelExport() {
                 <span class="tile-badge active">推荐直接下载</span>
               </h4>
               <p>
-                直接生成单张完整超清图纸（不拆分拼板，104×104 放大后每个格子色号依然锐利），包含标题栏、Mard
-                {{ store.paletteSeries.value }}色标识、四向坐标标尺、10格基准线及底部全套色号耗材图例表。
+                直接生成单张完整超清图纸（不拆分拼板，最高支持 208×208 放大后每个格子色号依然锐利），包含标题栏、Mard
+                {{ store.paletteSeries.value }}色标识、四向坐标标尺、10格基准线及底部色号用量统计表。
               </p>
               <label class="opt-check" style="margin-top: 8px">
                 <input type="checkbox" v-model="exportShowSplitLines" />

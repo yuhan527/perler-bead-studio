@@ -20,7 +20,9 @@ const presets = [
   { w: 52, h: 52, label: '52×52', desc: '单大板' },
   { w: 58, h: 58, label: '58×58', desc: '2×2 小板' },
   { w: 80, h: 80, label: '80×80', desc: '中大图幅' },
-  { w: 104, h: 104, label: '104×104', desc: '2×2 大板四拼满格' }
+  { w: 104, h: 104, label: '104×104', desc: '2×2 大板四拼' },
+  { w: 156, h: 156, label: '156×156', desc: '3×3 大板九拼' },
+  { w: 208, h: 208, label: '208×208', desc: '4×4 大板巨幅' }
 ]
 
 const totalCells = computed(() => targetW.value * targetH.value)
@@ -37,8 +39,8 @@ function pickPreset(w: number, h: number) {
 }
 
 function clampInputs() {
-  targetW.value = Math.max(4, Math.min(104, Math.round(targetW.value || 40)))
-  targetH.value = Math.max(4, Math.min(104, Math.round(targetH.value || 40)))
+  targetW.value = Math.max(4, Math.min(208, Math.round(targetW.value || 40)))
+  targetH.value = Math.max(4, Math.min(208, Math.round(targetH.value || 40)))
 }
 
 function handleApply() {
@@ -75,7 +77,7 @@ function handleApply() {
           </button>
         </div>
 
-        <div class="block-label" style="margin-top: 16px">自定义任意宽高（上限 104×104）</div>
+        <div class="block-label" style="margin-top: 16px">自定义任意宽高（上限 208×208）</div>
         <div class="custom-row">
           <label class="field">
             <span>宽度 (列)</span>
@@ -83,7 +85,7 @@ function handleApply() {
               v-model.number="targetW"
               type="number"
               min="4"
-              max="104"
+              max="208"
               class="studio-input mono"
               @blur="clampInputs"
             />
@@ -95,7 +97,7 @@ function handleApply() {
               v-model.number="targetH"
               type="number"
               min="4"
-              max="104"
+              max="208"
               class="studio-input mono"
               @blur="clampInputs"
             />
@@ -147,7 +149,7 @@ function handleApply() {
 
 .preset-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 8px;
 }
 

@@ -402,8 +402,8 @@ export function convertImageToBeadGrid(
   img: HTMLImageElement,
   options: ConvertOptions
 ): ConversionResult {
-  const width = Math.max(1, Math.min(104, Math.round(options.targetWidth)))
-  const height = Math.max(1, Math.min(104, Math.round(options.targetHeight)))
+  const width = Math.max(1, Math.min(208, Math.round(options.targetWidth)))
+  const height = Math.max(1, Math.min(208, Math.round(options.targetHeight)))
 
   // Render image onto an offscreen canvas at exact output pixel dimensions
   const canvas = document.createElement('canvas')

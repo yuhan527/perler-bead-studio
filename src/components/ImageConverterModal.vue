@@ -31,8 +31,8 @@ const lastResult = ref<ConversionResult | null>(null)
 const convertMs = ref<number>(0)
 
 const opts = reactive<ConvertOptions>({
-  targetWidth: Math.min(104, store.width.value),
-  targetHeight: Math.min(104, store.height.value),
+  targetWidth: Math.min(208, store.width.value),
+  targetHeight: Math.min(208, store.height.value),
   fitMode: 'contain',
   mirrorH: false,
   mirrorV: false,
@@ -55,7 +55,7 @@ const opts = reactive<ConvertOptions>({
 
 const bgHex = computed(() => rgbToHex(opts.bgColor[0], opts.bgColor[1], opts.bgColor[2]))
 
-const sizePresets = [29, 40, 52, 58, 80, 104]
+const sizePresets = [29, 40, 52, 80, 104, 156, 208]
 
 function setSquarePreset(n: number) {
   opts.targetWidth = n
@@ -66,7 +66,7 @@ function setSquarePreset(n: number) {
  * Matches target dimensions to the uploaded image's exact aspect ratio with long side = maxEdge
  * so landscape/portrait photos never waste beads on blank Contain margins.
  */
-function fitAspectToMax(maxEdge = 104) {
+function fitAspectToMax(maxEdge = 156) {
   const img = loadedImage.value
   if (!img) {
     setSquarePreset(maxEdge)
@@ -81,16 +81,16 @@ function fitAspectToMax(maxEdge = 104) {
     opts.targetHeight = maxEdge
     opts.targetWidth = Math.max(8, Math.round((maxEdge * srcW) / srcH))
   }
-  opts.fitMode = 'cover'
+  opts.fitMode = 'contain'
 }
 
 /**
  * One-click preset optimized for photorealistic portraits / complex illustrations:
- * max 104 long-edge aspect ratio + 291 solid tones (includes skin gradients G22-G27) +
+ * max 156 long-edge aspect ratio + 291 solid tones (includes skin gradients G22-G27) +
  * gentle sharpen + soft Floyd-Steinberg dithering + generous color count.
  */
 function applyPortraitHdPreset() {
-  fitAspectToMax(104)
+  fitAspectToMax(156)
   opts.paletteSeries = '291'
   opts.excludeSpecialEffects = true
   opts.deltaEMetric = 'ciede2000'
@@ -99,12 +99,12 @@ function applyPortraitHdPreset() {
   opts.sharpen = 35
   opts.dithering = true
   opts.ditherStrength = 55
-  store.showToast('已应用人像高清方案（104格按比例 + 扩展肤色 + 锐化 + 柔和抖动）', 'success')
+  store.showToast('已应用人像超清方案（156格按比例 + 扩展肤色 + 锐化 + 柔和抖动）', 'success')
 }
 
 function clampTargetSize() {
-  opts.targetWidth = Math.max(4, Math.min(104, Math.round(opts.targetWidth || 40)))
-  opts.targetHeight = Math.max(4, Math.min(104, Math.round(opts.targetHeight || 40)))
+  opts.targetWidth = Math.max(4, Math.min(208, Math.round(opts.targetWidth || 40)))
+  opts.targetHeight = Math.max(4, Math.min(208, Math.round(opts.targetHeight || 40)))
 }
 
 function loadFile(file: File) {
@@ -355,17 +355,24 @@ onBeforeUnmount(() => {
           <div class="quick-actions">
             <button
               class="mini-chip"
-              title="按原图长宽比铺满最大 104 格，不浪费空白边"
-              @click="fitAspectToMax(104)"
+              title="按原图长宽比铺满 156 格（3×3 大板超清）"
+              @click="fitAspectToMax(156)"
             >
-              按原图比例 104 格
+              原图比例 156 格
+            </button>
+            <button
+              class="mini-chip"
+              title="按原图长宽比铺满最大 208 格（4×4 大板巨幅）"
+              @click="fitAspectToMax(208)"
+            >
+              巨幅 208 格
             </button>
             <button
               class="mini-chip active"
-              title="104格按比例 + 291扩展肤色 + 锐化 + 柔和抖动"
+              title="156格按比例 + 291扩展肤色 + 锐化 + 柔和抖动"
               @click="applyPortraitHdPreset"
             >
-              <AppIcon name="sparkle" :size="11" /> 一键人像高清预设
+              <AppIcon name="sparkle" :size="11" /> 一键人像超清
             </button>
           </div>
         </div>
@@ -386,7 +393,7 @@ onBeforeUnmount(() => {
                 <AppIcon name="upload" :size="32" />
               </div>
               <h4>拖拽图片到此处，或点击选择本地图片</h4>
-              <p>支持 PNG（自动识别 Alpha 透明通道）、JPG、WebP、GIF · 最大转换 104×104 拼豆图纸</p>
+              <p>支持 PNG（自动识别 Alpha 透明通道）、JPG、WebP、GIF · 最大支持 208×208 巨幅拼豆图纸</p>
               <button class="studio-btn primary" type="button">选择本地图片</button>
             </div>
 
@@ -443,11 +450,11 @@ onBeforeUnmount(() => {
             <!-- Output Size & Framing -->
             <div class="ctrl-box">
               <div class="ctrl-title">
-                <span>输出尺寸与构图（上限 104×104）</span>
+                <span>输出尺寸与构图（上限 208×208）</span>
                 <button
                   v-if="loadedImage"
                   class="link-btn"
-                  @click="fitAspectToMax(104)"
+                  @click="fitAspectToMax(156)"
                 >
                   按原图比例铺满
                 </button>
@@ -468,7 +475,7 @@ onBeforeUnmount(() => {
                   v-model.number="opts.targetWidth"
                   type="number"
                   min="4"
-                  max="104"
+                  max="208"
                   class="studio-input mono dim-input"
                 />
                 <span>×</span>
@@ -476,7 +483,7 @@ onBeforeUnmount(() => {
                   v-model.number="opts.targetHeight"
                   type="number"
                   min="4"
-                  max="104"
+                  max="208"
                   class="studio-input mono dim-input"
                 />
                 <div class="pill-toggle" style="margin-left: auto">

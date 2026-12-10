@@ -370,19 +370,27 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
   const rows = params.rowEnd - params.rowStart + 1
   const maxDim = Math.max(cols, rows)
 
-  // Adaptive ultra-sharp cell size; safely capped on mobile browsers (e.g. iOS Safari 16.7MP canvas limit)
+  // Adaptive ultra-sharp cell size; supports up to 208x208 while respecting desktop & mobile Safari canvas memory limits
   const isMobile = isMobileMemoryConstrained()
   const cellSize = isMobile
     ? maxDim <= 40
       ? 36
       : maxDim <= 60
       ? 30
-      : 24
+      : maxDim <= 104
+      ? 24
+      : maxDim <= 156
+      ? 19
+      : 16
     : maxDim <= 40
     ? 48
     : maxDim <= 60
     ? 42
-    : 36
+    : maxDim <= 104
+    ? 36
+    : maxDim <= 156
+    ? 30
+    : 26
   const marginX = 56
   const headerHeight = 134
   const rulerSize = 38

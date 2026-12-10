@@ -529,8 +529,8 @@ function createStudioStore() {
   }
 
   function resizeCanvas(newW: number, newH: number, strategy: ResizeStrategy) {
-    const clampedW = Math.max(4, Math.min(104, Math.round(newW)))
-    const clampedH = Math.max(4, Math.min(104, Math.round(newH)))
+    const clampedW = Math.max(4, Math.min(208, Math.round(newW)))
+    const clampedH = Math.max(4, Math.min(208, Math.round(newH)))
     const prevW = width.value
     const prevH = height.value
     const prevGrid = grid.value

@@ -1,3 +1,5 @@
+export const MAX_CANVAS_DIM = 208
+
 export type PaletteSeries = '221' | '291'
 
 export type BeadZone =
