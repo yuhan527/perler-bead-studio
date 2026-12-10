@@ -2,6 +2,20 @@ export const MAX_CANVAS_DIM = 208
 
 export type PaletteSeries = '221' | '291'
 
+export type PaletteKit = '48' | '72' | '96' | '144' | '221' | '291'
+
+export type BrandSystem = 'MARD' | 'COCO' | '漫漫' | '盼盼' | '咪小窝'
+
+export type BrushSize = 1 | 2 | 3
+
+export interface ExportPreviewPayload {
+  blob: Blob
+  filename: string
+  title: string
+  width: number
+  height: number
+}
+
 export type BeadZone =
   | 'A'
   | 'B'
@@ -109,6 +123,7 @@ export interface ViewOptions {
   pegboardSize: 29 | 52
   showRulers: boolean
   showCodes: boolean
+  showCrosshair: boolean
   renderStyle: RenderStyle
 }
 
@@ -125,6 +140,9 @@ export interface StudioDraftV1 {
   width: number
   height: number
   paletteSeries: PaletteSeries
+  paletteKit?: PaletteKit
+  brandSystem?: BrandSystem
+  outOfStockCodes?: string[]
   excludeSpecialEffects: boolean
   /** Sparse list [index, code] keeps LocalStorage tiny even for 104x104 */
   cells: Array<[number, string]>
@@ -176,6 +194,8 @@ export interface ConvertOptions {
   defringeEdge: boolean
   autoTrimMargin: boolean
   paletteSeries: PaletteSeries
+  paletteKit?: PaletteKit
+  excludedCodes?: string[]
   excludeSpecialEffects: boolean
 }
 

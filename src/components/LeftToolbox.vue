@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { SymmetryMode, ToolType } from '../types/bead'
+import type { BrushSize, SymmetryMode, ToolType } from '../types/bead'
+import { formatBrandCode } from '../data/brandMapping'
 import { useStudioStore } from '../composables/useStudioStore'
 import AppIcon from './AppIcon.vue'
 
@@ -8,6 +9,20 @@ defineProps<{
 }>()
 
 const store = useStudioStore()
+
+const brushSizes: BrushSize[] = [1, 2, 3]
+
+function displayCode(code: string): string {
+  return formatBrandCode(code, store.brandSystem.value)
+}
+
+function toggleFocusRow() {
+  if (store.focusRow.value !== null) {
+    store.setFocusRow(null)
+  } else {
+    store.setFocusRow(0)
+  }
+}
 
 const tools: Array<{
   id: ToolType
@@ -44,7 +59,7 @@ const symmetryOptions: Array<{ id: SymmetryMode; label: string }> = [
             color: store.activeColor.value.textColor
           }"
         >
-          <span class="mono">{{ store.activeColor.value.code }}</span>
+          <span class="mono">{{ displayCode(store.activeColor.value.code) }}</span>
         </div>
         <div class="active-info">
           <div class="active-name">
@@ -83,6 +98,21 @@ const symmetryOptions: Array<{ id: SymmetryMode; label: string }> = [
           <span>{{ t.label }}</span>
           <kbd class="kbd">{{ t.shortcut }}</kbd>
         </button>
+      </div>
+
+      <!-- Brush / Eraser Size Selector -->
+      <div class="brush-size-row">
+        <span class="brush-size-label">笔触粗细</span>
+        <div class="pill-toggle">
+          <button
+            v-for="sz in brushSizes"
+            :key="sz"
+            :class="{ active: store.brushSize.value === sz }"
+            @click="store.brushSize.value = sz"
+          >
+            {{ sz }}×{{ sz }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -169,6 +199,22 @@ const symmetryOptions: Array<{ id: SymmetryMode; label: string }> = [
         >
           <AppIcon name="sparkle" :size="14" /> 一键清理孤立杂点
         </button>
+        <div class="row-2">
+          <button
+            class="studio-btn small"
+            title="智能检测悬空/单排易断部位（如胡须、帽球连接处），用透明豆 (H01/T01) 加固防折断"
+            @click="store.reinforceTransparent('fragile')"
+          >
+            加固易断处
+          </button>
+          <button
+            class="studio-btn small"
+            title="给整个图案最外圈补 1 圈透明豆 (H01/T01)，适合挂件防散"
+            @click="store.reinforceTransparent('outline')"
+          >
+            外圈透明豆
+          </button>
+        </div>
         <button class="studio-btn danger full" @click="store.clearCanvas()">
           <AppIcon name="trash" :size="14" /> 清空当前画布
         </button>
@@ -229,6 +275,39 @@ const symmetryOptions: Array<{ id: SymmetryMode; label: string }> = [
           <input type="checkbox" v-model="store.viewOptions.showCodes" />
           <span>格内色号显示</span>
         </label>
+        <label class="check-row">
+          <input type="checkbox" v-model="store.viewOptions.showCrosshair" />
+          <span>十字参考准星</span>
+        </label>
+      </div>
+
+      <!-- Focus Row Crafting Guide Toggle -->
+      <button
+        class="studio-btn small full"
+        :class="{ active: store.focusRow.value !== null }"
+        title="开启后压暗其余行，逐行高亮防串行（可用键盘 ↑ ↓ 切行）"
+        @click="toggleFocusRow"
+      >
+        {{ store.focusRow.value !== null ? `逐行摆豆中（第 ${store.focusRow.value + 1} 行）` : '开启逐行摆豆高亮尺' }}
+      </button>
+
+      <!-- Reference Original Image Underlay (available after image-to-bead import) -->
+      <div v-if="store.referenceImageUrl.value" class="ref-box">
+        <label class="check-row">
+          <input type="checkbox" v-model="store.showReferenceImage.value" />
+          <span>原图半透明垫底对照</span>
+        </label>
+        <div v-if="store.showReferenceImage.value" class="ref-slider-row">
+          <span>透明度</span>
+          <input
+            type="range"
+            min="0.1"
+            max="0.65"
+            step="0.02"
+            v-model.number="store.referenceOpacity.value"
+          />
+          <span class="mono">{{ Math.round(store.referenceOpacity.value * 100) }}%</span>
+        </div>
       </div>
     </div>
   </aside>
@@ -452,5 +531,44 @@ const symmetryOptions: Array<{ id: SymmetryMode; label: string }> = [
   border-radius: 6px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-input);
+}
+
+.brush-size-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.brush-size-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.ref-box {
+  margin-top: 2px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  background: var(--bg-card-soft);
+  border: 1px dashed var(--accent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.ref-slider-row input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
 }
 </style>

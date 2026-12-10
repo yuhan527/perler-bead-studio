@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import type { BeadCategory, BeadZone } from '../types/bead'
-import { BEAD_CATEGORIES, BEAD_ZONES, getBeadByCode } from '../data/beadPalette'
+import {
+  BEAD_CATEGORIES,
+  BEAD_ZONES,
+  PALETTE_KIT_OPTIONS,
+  getBeadByCode
+} from '../data/beadPalette'
+import { BRAND_SYSTEMS, formatBrandCode } from '../data/brandMapping'
 import { useStudioStore } from '../composables/useStudioStore'
 import AppIcon from './AppIcon.vue'
 
@@ -11,7 +17,12 @@ const searchQuery = ref('')
 const selectedCategory = ref<BeadCategory | 'ALL'>('ALL')
 const selectedZone = ref<BeadZone | 'ALL'>('ALL')
 const pulseCode = ref<string | null>(null)
+const stockEditMode = ref(false)
 const listContainerRef = ref<HTMLDivElement | null>(null)
+
+function displayCode(code: string): string {
+  return formatBrandCode(code, store.brandSystem.value)
+}
 
 const availableZones = computed<BeadZone[]>(() => {
   if (store.paletteSeries.value === '221') {
@@ -27,6 +38,19 @@ const availableCategories = computed<BeadCategory[]>(() => {
   return [...BEAD_CATEGORIES]
 })
 
+/** Colors currently used on the canvas, sorted by bead count descending */
+const canvasUsedBeads = computed(() => {
+  const map = store.boardStats.value.colorIndexMap
+  const list: Array<{ code: string; count: number; color: NonNullable<ReturnType<typeof getBeadByCode>> }> = []
+  for (const [code, indices] of map.entries()) {
+    const color = getBeadByCode(code)
+    if (!color) continue
+    list.push({ code, count: indices.length, color })
+  }
+  list.sort((a, b) => b.count - a.count)
+  return list
+})
+
 const recentBeads = computed(() =>
   store.recentCodes.value
     .map((c) => getBeadByCode(c))
@@ -39,6 +63,7 @@ const recentBeads = computed(() =>
 
 const filteredColors = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
+  const brand = store.brandSystem.value
   return store.activePalette.value.filter((c) => {
     if (selectedCategory.value !== 'ALL' && c.category !== selectedCategory.value) {
       return false
@@ -47,8 +72,10 @@ const filteredColors = computed(() => {
       return false
     }
     if (q) {
+      const bCode = formatBrandCode(c.code, brand).toLowerCase()
       return (
         c.code.toLowerCase().includes(q) ||
+        bCode.includes(q) ||
         c.name.toLowerCase().includes(q) ||
         (c.effectType && c.effectType.includes(q)) ||
         c.hex.toLowerCase().includes(q)
@@ -96,6 +123,10 @@ watch(
 )
 
 function onPickSwatch(code: string) {
+  if (stockEditMode.value) {
+    store.toggleOutOfStock(code)
+    return
+  }
   store.selectColor(code)
   if (
     store.activeTool.value === 'eraser' ||
@@ -106,30 +137,77 @@ function onPickSwatch(code: string) {
     store.activeTool.value = 'brush'
   }
 }
+
+function toggleEyedropperTool() {
+  store.activeTool.value = store.activeTool.value === 'eyedropper' ? 'brush' : 'eyedropper'
+}
 </script>
 
 <template>
   <div class="palette-panel">
-    <!-- Mobile Palette Series Switcher (Visible on mobile where top bar is compact) -->
+    <!-- Mobile Brand & Kit Switcher (Visible on mobile where top bar is compact) -->
     <div class="mobile-series-bar">
-      <div class="pill-toggle">
-        <button
-          :class="{ active: store.paletteSeries.value === '221' }"
-          @click="store.setPaletteSeries('221')"
-        >
-          标准 221色
-        </button>
-        <button
-          :class="{ active: store.paletteSeries.value === '291' }"
-          @click="store.setPaletteSeries('291')"
-        >
-          全量 291色
-        </button>
-      </div>
+      <select
+        class="studio-select compact-select"
+        :value="store.brandSystem.value"
+        aria-label="拼豆品牌色号体系"
+        @change="store.setBrandSystem(($event.target as HTMLSelectElement).value as any)"
+      >
+        <option v-for="b in BRAND_SYSTEMS" :key="b" :value="b">{{ b }}色号</option>
+      </select>
+      <select
+        class="studio-select compact-select"
+        :value="store.paletteKit.value"
+        aria-label="拼豆套装规格"
+        @change="store.setPaletteKit(($event.target as HTMLSelectElement).value as any)"
+      >
+        <option v-for="k in PALETTE_KIT_OPTIONS" :key="k.value" :value="k.value">
+          {{ k.label }}
+        </option>
+      </select>
       <label class="mobile-effect-check">
         <input type="checkbox" v-model="store.excludeSpecialEffects.value" />
-        <span>匹配排除特效色</span>
+        <span>排除特效色</span>
       </label>
+    </div>
+
+    <!-- Current Canvas Used Colors (当前图纸已用色 - 吸管/补色最常用!) -->
+    <div class="used-section" v-if="canvasUsedBeads.length > 0">
+      <div class="sub-label">
+        <span class="used-title">
+          当前图纸已用色 <strong class="mono">({{ canvasUsedBeads.length }})</strong>
+        </span>
+        <button
+          class="eyedrop-pill"
+          :class="{ active: store.activeTool.value === 'eyedropper' }"
+          title="点击画布任意豆子吸取色号 (快捷键 I)"
+          @click="toggleEyedropperTool"
+        >
+          <AppIcon name="eyedropper" :size="11" />
+          <span>{{ store.activeTool.value === 'eyedropper' ? '正在吸色' : '画布吸色' }}</span>
+        </button>
+      </div>
+      <div class="used-grid">
+        <button
+          v-for="item in canvasUsedBeads"
+          :key="item.code"
+          class="used-chip"
+          :class="{
+            active: store.activeColorCode.value === item.code,
+            pulsing: pulseCode === item.code,
+            oos: store.outOfStockCodes.value.has(item.code)
+          }"
+          :title="`${displayCode(item.code)} ${item.color.name} · 共 ${item.count} 颗（点击设为画笔色）`"
+          @click="onPickSwatch(item.code)"
+        >
+          <span
+            class="used-dot"
+            :style="{ backgroundColor: item.color.hex }"
+          />
+          <span class="used-code mono">{{ displayCode(item.code) }}</span>
+          <span class="used-count mono">{{ item.count }}</span>
+        </button>
+      </div>
     </div>
 
     <!-- Recent Colors Bar -->
@@ -140,34 +218,59 @@ function onPickSwatch(code: string) {
           v-for="bead in recentBeads"
           :key="bead.code"
           class="recent-dot"
-          :class="{ active: store.activeColorCode.value === bead.code }"
+          :class="{
+            active: store.activeColorCode.value === bead.code,
+            oos: store.outOfStockCodes.value.has(bead.code)
+          }"
           :style="{ backgroundColor: bead.hex, color: bead.textColor }"
-          :title="`${bead.code} ${bead.name}`"
+          :title="`${displayCode(bead.code)} ${bead.name}`"
           @click="onPickSwatch(bead.code)"
         >
-          <span class="mono">{{ bead.code }}</span>
+          <span class="mono">{{ displayCode(bead.code) }}</span>
         </button>
       </div>
     </div>
 
-    <!-- Search Input -->
-    <div class="search-wrap">
-      <AppIcon name="search" :size="14" class="search-icon" />
-      <input
-        v-model="searchQuery"
-        class="studio-input search-input"
-        type="text"
-        placeholder="搜索色号 / 中文名（如 A05、樱花、珠光）"
-      />
-      <button v-if="searchQuery" class="clear-search" @click="searchQuery = ''">
-        <AppIcon name="close" :size="12" />
+    <!-- Search Input + Out-of-Stock Mode Bar -->
+    <div class="search-row">
+      <div class="search-wrap">
+        <AppIcon name="search" :size="14" class="search-icon" />
+        <input
+          v-model="searchQuery"
+          class="studio-input search-input"
+          type="text"
+          :placeholder="`搜索 ${store.brandSystem.value} 色号 / 中文名`"
+        />
+        <button v-if="searchQuery" class="clear-search" @click="searchQuery = ''">
+          <AppIcon name="close" :size="12" />
+        </button>
+      </div>
+      <button
+        class="stock-toggle-btn"
+        :class="{ active: stockEditMode, hasCount: store.outOfStockCodes.value.size > 0 }"
+        title="开启后点击色块即可标记/取消「缺货」，转图与平替推荐将自动避开缺货豆"
+        @click="stockEditMode = !stockEditMode"
+      >
+        {{ stockEditMode ? '完成缺货' : '标缺货' }}
+        <span v-if="store.outOfStockCodes.value.size > 0" class="mono">({{ store.outOfStockCodes.value.size }})</span>
+      </button>
+    </div>
+
+    <div v-if="stockEditMode" class="stock-banner">
+      <span>点击下方色块标记/取消缺货，转图将自动避开</span>
+      <button
+        v-if="store.outOfStockCodes.value.size > 0"
+        class="stock-clear-link"
+        @click="store.clearOutOfStock()"
+      >
+        清空缺货
       </button>
     </div>
 
     <!-- Zone Filter Pills -->
     <div class="filter-block">
       <div class="sub-label">
-        <span>字母分区筛选</span>
+        <span>字母分区筛选 · {{ store.paletteKit.value }}色库</span>
         <span class="count-hint mono">{{ filteredColors.length }} / {{ store.activePalette.value.length }} 色</span>
       </div>
       <div class="pill-wrap">
@@ -222,18 +325,22 @@ function onPickSwatch(code: string) {
           :data-bead-code="bead.code"
           class="swatch-card"
           :class="{
-            active: store.activeColorCode.value === bead.code,
-            pulsing: pulseCode === bead.code
+            active: store.activeColorCode.value === bead.code && !stockEditMode,
+            pulsing: pulseCode === bead.code,
+            oos: store.outOfStockCodes.value.has(bead.code)
           }"
-          :title="`${bead.code} ${bead.name} (${bead.hex})${bead.isSpecialEffect ? ' · 特殊效果色: ' + bead.effectType : ''}`"
+          :title="`${displayCode(bead.code)}${store.brandSystem.value !== 'MARD' ? ' (Mard ' + bead.code + ')' : ''} ${bead.name} (${bead.hex})${store.outOfStockCodes.value.has(bead.code) ? ' · [缺货]' : ''}`"
           @click="onPickSwatch(bead.code)"
         >
           <div
             class="swatch-color"
             :style="{ backgroundColor: bead.hex, color: bead.textColor }"
           >
-            <span class="swatch-code mono">{{ bead.code }}</span>
-            <span v-if="bead.isSpecialEffect" class="effect-corner" title="特殊效果色（屏幕取近似色值）">
+            <span class="swatch-code mono">{{ displayCode(bead.code) }}</span>
+            <span v-if="store.outOfStockCodes.value.has(bead.code)" class="oos-corner">
+              缺货
+            </span>
+            <span v-else-if="bead.isSpecialEffect" class="effect-corner" title="特殊效果色（屏幕取近似色值）">
               效果色
             </span>
           </div>
@@ -284,6 +391,178 @@ function onPickSwatch(code: string) {
   .swatch-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
+}
+
+.compact-select {
+  height: 28px;
+  font-size: 11.5px;
+  padding: 0 6px;
+}
+
+.used-section {
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--bg-card-soft);
+  border: 1px solid var(--border-subtle);
+}
+
+.used-title {
+  color: var(--text-primary);
+}
+
+.eyedrop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  transition: all 0.12s ease;
+}
+
+.eyedrop-pill:hover,
+.eyedrop-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.used-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 92px;
+  overflow-y: auto;
+  padding-top: 2px;
+}
+
+.used-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px 0 4px;
+  border-radius: 7px;
+  border: 1.5px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 10.5px;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.used-chip:hover {
+  transform: translateY(-1px);
+  border-color: var(--border-strong);
+}
+
+.used-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.used-chip.pulsing {
+  animation: eyedropperPulse 0.45s ease-in-out 3;
+}
+
+.used-chip.oos {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+
+.used-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  flex-shrink: 0;
+}
+
+.used-code {
+  font-weight: 800;
+  font-size: 10.5px;
+}
+
+.used-count {
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.search-row .search-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.stock-toggle-btn {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  transition: all 0.12s ease;
+}
+
+.stock-toggle-btn.hasCount {
+  border-color: rgba(217, 79, 79, 0.45);
+  color: #c84040;
+}
+
+.stock-toggle-btn.active {
+  background: #c84040;
+  border-color: #c84040;
+  color: #ffffff;
+}
+
+.stock-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  font-size: 11px;
+  background: rgba(200, 64, 64, 0.1);
+  border: 1px solid rgba(200, 64, 64, 0.3);
+  color: #b53434;
+}
+
+.stock-clear-link {
+  font-size: 11px;
+  font-weight: 700;
+  color: #b53434;
+  text-decoration: underline;
+  white-space: nowrap;
+}
+
+.swatch-card.oos {
+  opacity: 0.52;
+}
+
+.oos-corner {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  font-size: 8.5px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: #c84040;
+  color: #ffffff;
+  font-weight: 800;
 }
 
 .sub-label {

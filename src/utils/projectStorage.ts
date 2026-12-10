@@ -143,6 +143,7 @@ export function defaultViewOptions(): ViewOptions {
     pegboardSize: 52,
     showRulers: true,
     showCodes: true,
+    showCrosshair: false,
     renderStyle: 'flat'
   }
 }

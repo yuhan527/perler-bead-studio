@@ -1,11 +1,14 @@
 import type {
   BeadColor,
+  BrandSystem,
+  PaletteKit,
   PaletteSeries,
   RenderStyle,
   TileSpec,
   WatermarkOptions
 } from '../types/bead'
 import { compareBeadCodes, getBeadByCode } from '../data/beadPalette'
+import { formatBrandCode } from '../data/brandMapping'
 import { buildZipBlob, type ZipFileEntry } from './zipBuilder'
 
 export interface BlueprintExportConfig {
@@ -14,6 +17,8 @@ export interface BlueprintExportConfig {
   height: number
   grid: ReadonlyArray<string | null>
   paletteSeries: PaletteSeries
+  paletteKit?: PaletteKit
+  brandSystem?: BrandSystem
   renderStyle: RenderStyle
   showCodes: boolean
   pegboardSize: 29 | 52
@@ -21,6 +26,13 @@ export interface BlueprintExportConfig {
   watermark?: WatermarkOptions
   mirrorH?: boolean
   mirrorV?: boolean
+}
+
+export interface ExportedPngResult {
+  blob: Blob
+  filename: string
+  width: number
+  height: number
 }
 
 function resolveExportGrid(
@@ -339,6 +351,8 @@ interface SubRegionRenderParams {
   fullHeight: number
   grid: ReadonlyArray<string | null>
   paletteSeries: PaletteSeries
+  paletteKit?: PaletteKit
+  brandSystem?: BrandSystem
   renderStyle: RenderStyle
   showCodes: boolean
   pegboardSize: 29 | 52
@@ -492,11 +506,13 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
   ctx.fillText(params.subtitle, marginX + 28, 94)
 
   // Right-side pill badges (Palette + Size + Bead stats)
+  const brand: BrandSystem = params.brandSystem ?? 'MARD'
+  const kitLabel = params.paletteKit ?? params.paletteSeries
   const miniW = ((cols * 2.6) / 10).toFixed(1)
   const miniH = ((rows * 2.6) / 10).toFixed(1)
   const stdW = ((cols * 5.0) / 10).toFixed(1)
   const stdH = ((rows * 5.0) / 10).toFixed(1)
-  const statLine1 = `Mard ${params.paletteSeries}色标准库  ·  画布 ${params.fullWidth}×${params.fullHeight}  ·  本图 ${totalBeads} 颗 / ${bomItems.length} 色`
+  const statLine1 = `${brand} ${kitLabel}色库  ·  画布 ${params.fullWidth}×${params.fullHeight}  ·  本图 ${totalBeads} 颗 / ${bomItems.length} 色`
   const statLine2 = `成品参考尺寸：2.6mm迷你豆 ${miniW}×${miniH}cm  |  5mm标准豆 ${stdW}×${stdH}cm`
 
   ctx.textAlign = 'right'
@@ -603,10 +619,11 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
       }
 
       if (params.showCodes) {
-        const fontSize = code.length >= 4 ? Math.max(8, codeFontSize - 2) : codeFontSize
+        const displayCode = formatBrandCode(code, brand)
+        const fontSize = displayCode.length >= 4 ? Math.max(8, codeFontSize - 2) : codeFontSize
         ctx.font = `700 ${fontSize}px "JetBrains Mono", "Consolas", "Segoe UI", sans-serif`
         ctx.fillStyle = bead.textColor
-        ctx.fillText(code, x + cellSize / 2, y + cellSize / 2 + 0.5)
+        ctx.fillText(displayCode, x + cellSize / 2, y + cellSize / 2 + 0.5)
       }
     }
   }
@@ -762,11 +779,12 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
       ctx.strokeRect(sx, sy, sw, sh)
 
       // Bold Bead Code only (no Chinese color name or hex clutter)
+      const displayCode = formatBrandCode(item.color.code, brand)
       ctx.textAlign = 'left'
       ctx.textBaseline = 'middle'
       ctx.fillStyle = '#2B221C'
       ctx.font = '800 15px "JetBrains Mono", "Consolas", "Segoe UI", sans-serif'
-      ctx.fillText(item.color.code, sx + sw + 9, cardY + legendRowH / 2 + 0.5)
+      ctx.fillText(displayCode, sx + sw + 9, cardY + legendRowH / 2 + 0.5)
 
       // Exact Count on right
       ctx.textAlign = 'right'
@@ -813,7 +831,9 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
 /**
  * Exports full ultra-HD single-sheet blueprint PNG (unsplit).
  */
-export async function exportFullBlueprintPng(config: BlueprintExportConfig): Promise<void> {
+export async function exportFullBlueprintPng(
+  config: BlueprintExportConfig
+): Promise<ExportedPngResult> {
   const showSplitLines = config.showPegboardLines ?? false
   const effectiveGrid = resolveExportGrid(
     config.grid,
@@ -824,6 +844,8 @@ export async function exportFullBlueprintPng(config: BlueprintExportConfig): Pro
   )
   const mirrorTag = getMirrorLabel(config.mirrorH, config.mirrorV)
   const mirrorSuffix = getMirrorSuffix(config.mirrorH, config.mirrorV)
+  const brand = config.brandSystem ?? 'MARD'
+  const kitLabel = config.paletteKit ?? config.paletteSeries
 
   const canvas = renderBlueprintCanvas({
     title: `${config.title}${config.mirrorH || config.mirrorV ? ' (镜像版)' : ''}`,
@@ -835,6 +857,8 @@ export async function exportFullBlueprintPng(config: BlueprintExportConfig): Pro
     fullHeight: config.height,
     grid: effectiveGrid,
     paletteSeries: config.paletteSeries,
+    paletteKit: config.paletteKit,
+    brandSystem: brand,
     renderStyle: config.renderStyle,
     showCodes: config.showCodes,
     pegboardSize: config.pegboardSize,
@@ -848,10 +872,9 @@ export async function exportFullBlueprintPng(config: BlueprintExportConfig): Pro
   })
   const blob = await canvasToPngBlob(canvas)
   const safeName = sanitizeFilename(config.title)
-  triggerBlobDownload(
-    blob,
-    `${safeName}_${config.width}x${config.height}_Mard${config.paletteSeries}${mirrorSuffix}.png`
-  )
+  const filename = `${safeName}_${config.width}x${config.height}_${brand}${kitLabel}${mirrorSuffix}.png`
+  triggerBlobDownload(blob, filename)
+  return { blob, filename, width: canvas.width, height: canvas.height }
 }
 
 /**
@@ -884,6 +907,8 @@ export function renderTileBlueprintCanvas(
     fullHeight: config.height,
     grid: effectiveGrid,
     paletteSeries: config.paletteSeries,
+    paletteKit: config.paletteKit,
+    brandSystem: config.brandSystem ?? 'MARD',
     renderStyle: config.renderStyle,
     showCodes: config.showCodes,
     pegboardSize: config.pegboardSize,
@@ -902,7 +927,7 @@ export function renderTileBlueprintCanvas(
 export async function exportSingleTilePng(
   config: BlueprintExportConfig,
   tile: TileSpec
-): Promise<void> {
+): Promise<ExportedPngResult> {
   const canvas = renderTileBlueprintCanvas(config, tile)
   const blob = await canvasToPngBlob(canvas)
   const mirrorSuffix = getMirrorSuffix(config.mirrorH, config.mirrorV)
@@ -910,6 +935,7 @@ export async function exportSingleTilePng(
     ? tile.filename.replace(/\.png$/i, `${mirrorSuffix}.png`)
     : tile.filename
   triggerBlobDownload(blob, filename)
+  return { blob, filename, width: canvas.width, height: canvas.height }
 }
 
 /**
@@ -941,6 +967,8 @@ export async function exportAllTilesAsZip(
       fullHeight: config.height,
       grid: effectiveGrid,
       paletteSeries: config.paletteSeries,
+      paletteKit: config.paletteKit,
+      brandSystem: config.brandSystem ?? 'MARD',
       renderStyle: config.renderStyle,
       showCodes: config.showCodes,
       pegboardSize: config.pegboardSize,
@@ -986,14 +1014,14 @@ export async function exportPurePixelPng(
   pixelScale = 12,
   mirrorH = false,
   mirrorV = false
-): Promise<void> {
+): Promise<ExportedPngResult | null> {
   const effectiveGrid = resolveExportGrid(grid, width, height, mirrorH, mirrorV)
   const scale = Math.max(1, Math.min(32, Math.round(pixelScale)))
   const canvas = document.createElement('canvas')
   canvas.width = width * scale
   canvas.height = height * scale
   const ctx = canvas.getContext('2d')
-  if (!ctx) return
+  if (!ctx) return null
 
   ctx.clearRect(0, 0, canvas.width, canvas.height)
   for (let y = 0; y < height; y++) {
@@ -1010,5 +1038,7 @@ export async function exportPurePixelPng(
   const blob = await canvasToPngBlob(canvas)
   const safeName = sanitizeFilename(title)
   const mirrorSuffix = getMirrorSuffix(mirrorH, mirrorV)
-  triggerBlobDownload(blob, `${safeName}_pixel_${width}x${height}_${scale}x${mirrorSuffix}.png`)
+  const filename = `${safeName}_pixel_${width}x${height}_${scale}x${mirrorSuffix}.png`
+  triggerBlobDownload(blob, filename)
+  return { blob, filename, width: canvas.width, height: canvas.height }
 }

@@ -9,6 +9,7 @@ import BomPanel from './components/BomPanel.vue'
 import ResizeModal from './components/ResizeModal.vue'
 import ImageConverterModal from './components/ImageConverterModal.vue'
 import ExportModal from './components/ExportModal.vue'
+import ExportResultModal from './components/ExportResultModal.vue'
 import HistoryModal from './components/HistoryModal.vue'
 import AppIcon from './components/AppIcon.vue'
 
@@ -74,8 +75,8 @@ watch(
             @click="store.rightTab.value = 'palette'"
           >
             <AppIcon name="palette" :size="14" />
-            <span>Mard 色卡库</span>
-            <span class="tab-badge mono">{{ store.paletteSeries.value }}</span>
+            <span>{{ store.brandSystem.value }} 色卡库</span>
+            <span class="tab-badge mono">{{ store.paletteKit.value }}</span>
           </button>
           <button
             class="dock-tab"
@@ -180,7 +181,7 @@ watch(
                 mobileSheet === 'tools'
                   ? '绘图工具箱与画布设置'
                   : mobileSheet === 'palette'
-                  ? `Mard ${store.paletteSeries.value} 色卡库`
+                  ? `${store.brandSystem.value} ${store.paletteKit.value} 色卡库`
                   : `耗材清单与摆豆追踪 (${store.totalBeads.value} 颗)`
               }}
             </strong>
@@ -217,6 +218,11 @@ watch(
     <ResizeModal v-if="showResizeModal" @close="showResizeModal = false" />
     <ImageConverterModal v-if="showConverterModal" @close="showConverterModal = false" />
     <ExportModal v-if="showExportModal" @close="showExportModal = false" />
+    <ExportResultModal
+      v-if="store.exportPreview.value"
+      :payload="store.exportPreview.value"
+      @close="store.closeExportPreview()"
+    />
     <HistoryModal v-if="showHistoryModal" @close="showHistoryModal = false" />
 
     <!-- Floating Toast Notifications -->

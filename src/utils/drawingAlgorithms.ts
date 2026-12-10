@@ -1,4 +1,4 @@
-import type { CellDelta, SymmetryMode } from '../types/bead'
+import type { BrushSize, CellDelta, SymmetryMode } from '../types/bead'
 import { getBeadByCode } from '../data/beadPalette'
 import { deltaE2000 } from './colorScience'
 
@@ -277,6 +277,137 @@ export function computeRotate90CW(
  * assimilates it into the most frequent non-empty neighbor color (breaking ties by
  * smallest CIEDE2000 perceptual color distance to the original bead).
  */
+export function getBrushStampPoints(
+  cx: number,
+  cy: number,
+  brushSize: BrushSize,
+  width: number,
+  height: number
+): GridPoint[] {
+  if (brushSize === 1) {
+    if (cx < 0 || cx >= width || cy < 0 || cy >= height) return []
+    return [{ x: cx, y: cy }]
+  }
+  const pts: GridPoint[] = []
+  const startOffset = brushSize === 2 ? 0 : -1
+  const endOffset = brushSize === 2 ? 1 : 1
+  for (let dy = startOffset; dy <= endOffset; dy++) {
+    for (let dx = startOffset; dx <= endOffset; dx++) {
+      const nx = cx + dx
+      const ny = cy + dy
+      if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
+        pts.push({ x: nx, y: ny })
+      }
+    }
+  }
+  return pts
+}
+
+/**
+ * Transparent Bead Reinforcement (透明豆外轮廓加固):
+ * - 'fragile': detects structurally thin/protruding beads (tips with <=1 neighbor,
+ *   1-bead-thick necks/bridges, or tight corners next to protruding parts) and reinforces
+ *   adjacent empty pockets with transparent beads so delicate shapes don't snap after ironing.
+ * - 'outline': adds a clean 1-cell transparent halo around every non-transparent bead.
+ */
+export function computeTransparentReinforceDeltas(
+  grid: ReadonlyArray<string | null>,
+  width: number,
+  height: number,
+  transparentCode: 'H01' | 'T01',
+  mode: 'fragile' | 'outline' = 'fragile'
+): { deltas: CellDelta[]; addedCount: number } {
+  const isSolid = (x: number, y: number): boolean => {
+    if (x < 0 || x >= width || y < 0 || y >= height) return false
+    const c = grid[y * width + x]
+    return c !== null && c !== 'H01' && c !== 'T01'
+  }
+
+  const isFilled = (x: number, y: number): boolean => {
+    if (x < 0 || x >= width || y < 0 || y >= height) return false
+    return grid[y * width + x] !== null
+  }
+
+  const deltas: CellDelta[] = []
+
+  if (mode === 'outline') {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = y * width + x
+        if (grid[idx] !== null) continue
+        if (
+          isSolid(x - 1, y) ||
+          isSolid(x + 1, y) ||
+          isSolid(x, y - 1) ||
+          isSolid(x, y + 1)
+        ) {
+          deltas.push({ index: idx, prev: null, next: transparentCode })
+        }
+      }
+    }
+    return { deltas, addedCount: deltas.length }
+  }
+
+  // 'fragile' mode: identify weak/protruding beads first
+  const fragile = new Uint8Array(width * height)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x
+      if (!isSolid(x, y)) continue
+      const up = isFilled(x, y - 1) ? 1 : 0
+      const dn = isFilled(x, y + 1) ? 1 : 0
+      const lf = isFilled(x - 1, y) ? 1 : 0
+      const rt = isFilled(x + 1, y) ? 1 : 0
+      const n4 = up + dn + lf + rt
+
+      // Protruding tip (<=1 neighbor) or 1-bead-thick horizontal/vertical bridge (2 opposite neighbors)
+      if (n4 <= 1 || (n4 === 2 && ((up && dn) || (lf && rt)))) {
+        fragile[idx] = 1
+      }
+    }
+  }
+
+  const isFragile = (x: number, y: number): boolean => {
+    if (x < 0 || x >= width || y < 0 || y >= height) return false
+    return fragile[y * width + x] === 1
+  }
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x
+      if (grid[idx] !== null) continue
+
+      const adjFragile =
+        isFragile(x - 1, y) ||
+        isFragile(x + 1, y) ||
+        isFragile(x, y - 1) ||
+        isFragile(x, y + 1)
+
+      if (!adjFragile) continue
+
+      // Count 4-connected filled neighbors and 8-connected filled neighbors
+      let n4 = 0
+      if (isFilled(x - 1, y)) n4++
+      if (isFilled(x + 1, y)) n4++
+      if (isFilled(x, y - 1)) n4++
+      if (isFilled(x, y + 1)) n4++
+
+      let n8 = n4
+      if (isFilled(x - 1, y - 1)) n8++
+      if (isFilled(x + 1, y - 1)) n8++
+      if (isFilled(x - 1, y + 1)) n8++
+      if (isFilled(x + 1, y + 1)) n8++
+
+      // Fill concave pockets or side-supports touching >=2 filled cells in 8-neighborhood
+      if (n4 >= 2 || n8 >= 2) {
+        deltas.push({ index: idx, prev: null, next: transparentCode })
+      }
+    }
+  }
+
+  return { deltas, addedCount: deltas.length }
+}
+
 export function computeDenoiseDeltas(
   grid: ReadonlyArray<string | null>,
   width: number,

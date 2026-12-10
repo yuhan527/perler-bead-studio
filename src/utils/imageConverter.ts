@@ -1,5 +1,5 @@
 import type { BeadColor, ConvertOptions, DeltaEMetric } from '../types/bead'
-import { getActivePalette, getBeadByCode } from '../data/beadPalette'
+import { getActivePalette, getBeadByCode, getPaletteByKit } from '../data/beadPalette'
 import { computeDenoiseDeltas } from './drawingAlgorithms'
 import {
   BeadColorMatcher,
@@ -864,8 +864,16 @@ export function convertImageToBeadGrid(
     }
   }
 
-  // Active palette locked to 221 / 291 + special-effect exclusion toggle
-  let candidates = getActivePalette(options.paletteSeries, options.excludeSpecialEffects)
+  // Active palette locked to kit (48/72/96/144/221/291) + special-effect & out-of-stock exclusion
+  const kit = options.paletteKit ?? options.paletteSeries
+  const excludedSet =
+    options.excludedCodes && options.excludedCodes.length > 0
+      ? new Set(options.excludedCodes)
+      : undefined
+  let candidates = getPaletteByKit(kit, options.excludeSpecialEffects, excludedSet)
+  if (candidates.length === 0) {
+    candidates = getActivePalette(options.paletteSeries, options.excludeSpecialEffects)
+  }
   if (options.useColorLimit && options.maxColors > 0) {
     candidates = selectReducedPalette(
       labSamples,
@@ -1091,4 +1099,93 @@ export function detectBorderBgColor(img: HTMLImageElement): {
     ],
     hasTransparentBorder
   }
+}
+
+/**
+ * Renders a lightweight pixel-aligned reference image (max 512px long side)
+ * matching the exact framing, auto-trim, zoom/pan crop, fitMode, and mirror settings
+ * used during conversion, so users can toggle semi-transparent underlay tracing on the canvas.
+ */
+export function renderAlignedReferenceDataUrl(
+  img: HTMLImageElement,
+  options: ConvertOptions
+): string {
+  const width = Math.max(1, Math.min(208, Math.round(options.targetWidth)))
+  const height = Math.max(1, Math.min(208, Math.round(options.targetHeight)))
+  const scale = Math.max(2, Math.min(8, Math.floor(512 / Math.max(width, height))))
+  const outW = width * scale
+  const outH = height * scale
+
+  const canvas = document.createElement('canvas')
+  canvas.width = outW
+  canvas.height = outH
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return ''
+
+  ctx.clearRect(0, 0, outW, outH)
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+
+  ctx.save()
+  if (options.mirrorH || options.mirrorV) {
+    ctx.translate(options.mirrorH ? outW : 0, options.mirrorV ? outH : 0)
+    ctx.scale(options.mirrorH ? -1 : 1, options.mirrorV ? -1 : 1)
+  }
+
+  const fullW = img.naturalWidth || img.width
+  const fullH = img.naturalHeight || img.height
+  const baseCrop = options.autoTrimMargin
+    ? computeTrimmedSourceRect(img, options.removeBg, options.bgColor, options.bgTolerance)
+    : { sx: 0, sy: 0, sw: fullW, sh: fullH }
+
+  const zoom = Math.max(1, Math.min(3, options.cropZoom || 1))
+  let crop = baseCrop
+  if (zoom > 1.001) {
+    const zw = baseCrop.sw / zoom
+    const zh = baseCrop.sh / zoom
+    const maxShiftX = (baseCrop.sw - zw) / 2
+    const maxShiftY = (baseCrop.sh - zh) / 2
+    const shiftX = ((options.cropOffsetX || 0) / 50) * maxShiftX
+    const shiftY = ((options.cropOffsetY || 0) / 50) * maxShiftY
+    crop = {
+      sx: Math.max(0, Math.min(fullW - zw, baseCrop.sx + maxShiftX + shiftX)),
+      sy: Math.max(0, Math.min(fullH - zh, baseCrop.sy + maxShiftY + shiftY)),
+      sw: zw,
+      sh: zh
+    }
+  }
+
+  const srcAspect = crop.sw / Math.max(1, crop.sh)
+  const dstAspect = width / Math.max(1, height)
+
+  if (options.fitMode === 'cover') {
+    let sx = crop.sx
+    let sy = crop.sy
+    let sw = crop.sw
+    let sh = crop.sh
+    if (srcAspect > dstAspect) {
+      sw = crop.sh * dstAspect
+      sx = crop.sx + (crop.sw - sw) / 2
+    } else {
+      sh = crop.sw / dstAspect
+      sy = crop.sy + (crop.sh - sh) / 2
+    }
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH)
+  } else {
+    let dx = 0
+    let dy = 0
+    let dw = width
+    let dh = height
+    if (srcAspect > dstAspect) {
+      dh = Math.max(1, Math.round(width / srcAspect))
+      dy = Math.floor((height - dh) / 2)
+    } else {
+      dw = Math.max(1, Math.round(height * srcAspect))
+      dx = Math.floor((width - dw) / 2)
+    }
+    ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, dx * scale, dy * scale, dw * scale, dh * scale)
+  }
+
+  ctx.restore()
+  return canvas.toDataURL('image/png')
 }

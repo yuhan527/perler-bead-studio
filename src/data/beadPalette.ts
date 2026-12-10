@@ -2,10 +2,11 @@ import type {
   BeadCategory,
   BeadColor,
   BeadZone,
+  PaletteKit,
   PaletteSeries,
   RawBeadColor
 } from '../types/bead'
-import { getContrastTextColor, hexToRgb, rgbToLab } from '../utils/colorScience'
+import { deltaE2000, getContrastTextColor, hexToRgb, rgbToLab } from '../utils/colorScience'
 
 /**
  * 国内融合豆（Mard 规范）社区实测校准版 221 色 + 291 色全套标准色卡数据
@@ -417,6 +418,73 @@ export function getBeadByCode(code: string | null | undefined): BeadColor | unde
   return BEAD_COLOR_MAP.get(code)
 }
 
+export const KIT_48_CODES: readonly string[] = [
+  'A01', 'A03', 'A04', 'A06', 'A07', 'A10',
+  'B01', 'B02', 'B03', 'B05', 'B07', 'B08',
+  'C02', 'C03', 'C04', 'C05', 'C07', 'C08',
+  'D01', 'D03', 'D06', 'D07', 'D08',
+  'E01', 'E02', 'E04', 'E06', 'E08',
+  'F01', 'F02', 'F04', 'F05', 'F08',
+  'G01', 'G02', 'G03', 'G05', 'G07', 'G08', 'G10',
+  'H01', 'H02', 'H03', 'H04', 'H05', 'H06', 'H07',
+  'M04'
+]
+
+export const KIT_72_CODES: readonly string[] = [
+  ...KIT_48_CODES,
+  'A02', 'A05', 'A08',
+  'B04', 'B06', 'B09', 'B10',
+  'C01', 'C06', 'C09',
+  'D02', 'D05', 'D09',
+  'E03', 'E05', 'E07',
+  'F03', 'F06', 'F07',
+  'G04', 'G06', 'G09',
+  'H10',
+  'M01'
+]
+
+export const KIT_96_CODES: readonly string[] = [
+  ...KIT_72_CODES,
+  'A09', 'A11', 'A12',
+  'B11', 'B12', 'B13',
+  'C10', 'C11', 'C12',
+  'D04', 'D10', 'D11',
+  'E09', 'E10', 'E11',
+  'F09', 'F10', 'F11',
+  'G11', 'G12', 'G13',
+  'H08', 'H11',
+  'M02'
+]
+
+export const KIT_144_CODES: readonly string[] = [
+  ...KIT_96_CODES,
+  'A13', 'A14', 'A15', 'A16', 'A17', 'A18',
+  'B14', 'B15', 'B16', 'B17', 'B18', 'B19',
+  'C13', 'C14', 'C15', 'C16', 'C17', 'C18',
+  'D12', 'D13', 'D14', 'D15', 'D16', 'D17',
+  'E12', 'E13', 'E14', 'E15', 'E16', 'E17',
+  'F12', 'F13', 'F14', 'F15', 'F16', 'F17',
+  'G14', 'G15', 'G16', 'G17',
+  'H09', 'H12', 'H14', 'H15',
+  'M03', 'M05', 'M06', 'M08'
+]
+
+const KIT_CODE_SETS: Partial<Record<PaletteKit, ReadonlySet<string>>> = {
+  '48': new Set(KIT_48_CODES),
+  '72': new Set(KIT_72_CODES),
+  '96': new Set(KIT_96_CODES),
+  '144': new Set(KIT_144_CODES)
+}
+
+export const PALETTE_KIT_OPTIONS: ReadonlyArray<{ value: PaletteKit; label: string; short: string }> = [
+  { value: '48', label: '入门 48色', short: '48色' },
+  { value: '72', label: '进阶 72色', short: '72色' },
+  { value: '96', label: '常用 96色', short: '96色' },
+  { value: '144', label: '大盒 144色', short: '144色' },
+  { value: '221', label: '标准 221色', short: '221色' },
+  { value: '291', label: '全量 291色', short: '291色' }
+]
+
 /**
  * Returns the active palette colors according to series lock (221 / 291)
  * and whether special-effect beads should be excluded (e.g. for Delta E matching).
@@ -428,6 +496,59 @@ export function getActivePalette(
   const base = series === '221' ? BEAD_COLORS_221 : BEAD_COLORS_291
   if (!excludeSpecialEffects) return [...base]
   return base.filter((c) => !c.isSpecialEffect)
+}
+
+/**
+ * Returns the active palette colors filtered by starter kit (48/72/96/144/221/291),
+ * optional special-effect exclusion, and optional out-of-stock code exclusion.
+ */
+export function getPaletteByKit(
+  kit: PaletteKit,
+  excludeSpecialEffects = false,
+  outOfStockCodes?: ReadonlySet<string>
+): BeadColor[] {
+  let base: readonly BeadColor[]
+  if (kit === '291') {
+    base = BEAD_COLORS_291
+  } else if (kit === '221') {
+    base = BEAD_COLORS_221
+  } else {
+    const allowed = KIT_CODE_SETS[kit]
+    base = allowed ? BEAD_COLORS_221.filter((c) => allowed.has(c.code)) : BEAD_COLORS_221
+  }
+
+  return base.filter((c) => {
+    if (excludeSpecialEffects && c.isSpecialEffect) return false
+    if (outOfStockCodes && outOfStockCodes.has(c.code)) return false
+    return true
+  })
+}
+
+export interface SubstituteCandidate {
+  color: BeadColor
+  deltaE: number
+}
+
+/**
+ * Finds the top visually closest substitute bead colors using CIEDE2000.
+ */
+export function findClosestSubstitutes(
+  sourceCode: string,
+  candidates: readonly BeadColor[],
+  limit = 6
+): SubstituteCandidate[] {
+  const source = BEAD_COLOR_MAP.get(sourceCode)
+  if (!source) return []
+  const scored: SubstituteCandidate[] = []
+  for (const cand of candidates) {
+    if (cand.code === sourceCode) continue
+    scored.push({
+      color: cand,
+      deltaE: deltaE2000(source.lab, cand.lab)
+    })
+  }
+  scored.sort((a, b) => a.deltaE - b.deltaE)
+  return scored.slice(0, limit)
 }
 
 /**

@@ -8,6 +8,7 @@ import {
   convertImageToBeadGrid,
   detectBorderBgColor,
   detectIsCartoonImage,
+  renderAlignedReferenceDataUrl,
   sampleImageColorAt,
   type ConversionResult
 } from '../utils/imageConverter'
@@ -64,6 +65,8 @@ const opts = reactive<ConvertOptions>({
   defringeEdge: true,
   autoTrimMargin: true,
   paletteSeries: store.paletteSeries.value,
+  paletteKit: store.paletteKit.value,
+  excludedCodes: Array.from(store.outOfStockCodes.value),
   excludeSpecialEffects: store.excludeSpecialEffects.value
 })
 
@@ -346,7 +349,11 @@ function runConversionNow() {
   if (!img) return
   clampTargetSize()
   const t0 = performance.now()
-  const res = convertImageToBeadGrid(img, { ...opts })
+  const res = convertImageToBeadGrid(img, {
+    ...opts,
+    paletteKit: opts.paletteSeries === store.paletteSeries.value ? store.paletteKit.value : opts.paletteSeries,
+    excludedCodes: Array.from(store.outOfStockCodes.value)
+  })
 
   // Apply user-clicked interior hollow cutouts (e.g. enclosed gaps inside wreaths/rings)
   if (hollowSeeds.value.length > 0) {
@@ -418,12 +425,14 @@ async function handleDirectExportPng(forceMirrorH = false) {
   if (!lastResult.value) return
   isExportingDirect.value = true
   try {
-    await exportFullBlueprintPng({
+    const res = await exportFullBlueprintPng({
       title: store.title.value,
       width: lastResult.value.width,
       height: lastResult.value.height,
       grid: lastResult.value.grid,
       paletteSeries: opts.paletteSeries,
+      paletteKit: opts.paletteSeries === store.paletteSeries.value ? store.paletteKit.value : opts.paletteSeries,
+      brandSystem: store.brandSystem.value,
       renderStyle: store.viewOptions.renderStyle,
       showCodes: true,
       pegboardSize: store.viewOptions.pegboardSize,
@@ -431,10 +440,17 @@ async function handleDirectExportPng(forceMirrorH = false) {
       watermark: { ...store.watermark },
       mirrorH: forceMirrorH
     })
+    store.openExportPreview({
+      blob: res.blob,
+      filename: res.filename,
+      title: store.title.value,
+      width: res.width,
+      height: res.height
+    })
     store.showToast(
       forceMirrorH
-        ? '已直接导出镜像版超清图纸 (PNG)'
-        : '已直接导出普通版超清图纸 (PNG)',
+        ? '已生成镜像版超清图纸（支持长按保存）'
+        : '已生成普通版超清图纸（支持长按保存）',
       'success'
     )
     void store.saveSnapshotToHistory({
@@ -459,10 +475,14 @@ function handleApplyToCanvas() {
     store.setPaletteSeries(opts.paletteSeries)
   }
   store.excludeSpecialEffects.value = opts.excludeSpecialEffects
+  const refDataUrl = loadedImage.value
+    ? renderAlignedReferenceDataUrl(loadedImage.value, { ...opts })
+    : undefined
   store.applyConvertedGrid(
     lastResult.value.grid,
     lastResult.value.width,
-    lastResult.value.height
+    lastResult.value.height,
+    refDataUrl
   )
   emit('close')
 }

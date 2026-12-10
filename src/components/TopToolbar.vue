@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import type { BrandSystem, PaletteKit } from '../types/bead'
+import { PALETTE_KIT_OPTIONS } from '../data/beadPalette'
+import { BRAND_SYSTEMS } from '../data/brandMapping'
 import { useStudioStore } from '../composables/useStudioStore'
 import { buildProjectJson, parseProjectJson } from '../utils/projectStorage'
 import {
@@ -24,12 +27,14 @@ async function handleQuickDirectExport(mirrorH = false) {
   if (isDirectExporting.value) return
   isDirectExporting.value = true
   try {
-    await exportFullBlueprintPng({
+    const res = await exportFullBlueprintPng({
       title: store.title.value,
       width: store.width.value,
       height: store.height.value,
       grid: store.grid.value,
       paletteSeries: store.paletteSeries.value,
+      paletteKit: store.paletteKit.value,
+      brandSystem: store.brandSystem.value,
       renderStyle: store.viewOptions.renderStyle,
       showCodes: true,
       pegboardSize: store.viewOptions.pegboardSize,
@@ -37,10 +42,17 @@ async function handleQuickDirectExport(mirrorH = false) {
       watermark: { ...store.watermark },
       mirrorH
     })
+    store.openExportPreview({
+      blob: res.blob,
+      filename: res.filename,
+      title: store.title.value,
+      width: res.width,
+      height: res.height
+    })
     store.showToast(
       mirrorH
-        ? '已直接导出左右镜像版超清完整图纸 (PNG)'
-        : '已直接导出普通版超清完整图纸 (PNG)',
+        ? '已生成左右镜像版超清图纸（支持长按保存）'
+        : '已生成普通版超清图纸（支持长按保存）',
       'success'
     )
     void store.saveCurrentToHistory('auto-export', true)
@@ -119,23 +131,28 @@ async function onJsonFileSelected(e: Event) {
     </div>
 
     <div class="toolbar-center">
-      <!-- 221 / 291 Mard Standard Palette Switcher -->
-      <div class="palette-lock-box" title="色库锁定：图片转图纸与自动配色严格限制在当前选定色库中">
-        <span class="lock-label">Mard 色库</span>
-        <div class="pill-toggle">
-          <button
-            :class="{ active: store.paletteSeries.value === '221' }"
-            @click="store.setPaletteSeries('221')"
-          >
-            标准 221色
-          </button>
-          <button
-            :class="{ active: store.paletteSeries.value === '291' }"
-            @click="store.setPaletteSeries('291')"
-          >
-            全量 291色
-          </button>
-        </div>
+      <!-- Brand System & Starter Kit Switchers -->
+      <div class="palette-lock-box" title="一键换算国内五大主流拼豆品牌色号（MARD/COCO/漫漫/盼盼/咪小窝）">
+        <select
+          class="studio-input top-select"
+          :value="store.brandSystem.value"
+          aria-label="拼豆品牌色号体系"
+          @change="store.setBrandSystem(($event.target as HTMLSelectElement).value as BrandSystem)"
+        >
+          <option v-for="b in BRAND_SYSTEMS" :key="b" :value="b">{{ b }}色号</option>
+        </select>
+
+        <select
+          class="studio-input top-select mono"
+          :value="store.paletteKit.value"
+          title="套装色库锁定：图片转图与色板自动限制在当前套装色号内"
+          aria-label="拼豆套装色数"
+          @change="store.setPaletteKit(($event.target as HTMLSelectElement).value as PaletteKit)"
+        >
+          <option v-for="k in PALETTE_KIT_OPTIONS" :key="k.value" :value="k.value">
+            {{ k.label }}
+          </option>
+        </select>
       </div>
 
       <label
@@ -317,6 +334,14 @@ async function onJsonFileSelected(e: Event) {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.top-select {
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .lock-label {

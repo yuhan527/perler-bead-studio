@@ -42,6 +42,8 @@ function buildConfig(): BlueprintExportConfig {
     height: store.height.value,
     grid: store.grid.value,
     paletteSeries: store.paletteSeries.value,
+    paletteKit: store.paletteKit.value,
+    brandSystem: store.brandSystem.value,
     renderStyle: exportRenderStyle.value,
     showCodes: exportShowCodes.value,
     pegboardSize: tileBoardSize.value,
@@ -59,11 +61,18 @@ async function handleFullExport(overrideMirrorH?: boolean) {
     if (overrideMirrorH !== undefined) {
       cfg.mirrorH = overrideMirrorH
     }
-    await exportFullBlueprintPng(cfg)
+    const res = await exportFullBlueprintPng(cfg)
+    store.openExportPreview({
+      blob: res.blob,
+      filename: res.filename,
+      title: store.title.value,
+      width: res.width,
+      height: res.height
+    })
     store.showToast(
       cfg.mirrorH || cfg.mirrorV
-        ? '已导出镜像版超清完整图纸 (PNG)'
-        : '已导出普通版超清完整图纸 (PNG)',
+        ? '已生成镜像版超清完整图纸（支持长按保存）'
+        : '已生成普通版超清完整图纸（支持长按保存）',
       'success'
     )
     void store.saveCurrentToHistory('auto-export', true)
@@ -77,8 +86,15 @@ async function handleFullExport(overrideMirrorH?: boolean) {
 async function handleTileSingleExport(tile: TileSpec) {
   isBusy.value = true
   try {
-    await exportSingleTilePng(buildConfig(), tile)
-    store.showToast(`已导出分块图纸：${tile.filename}`, 'success')
+    const res = await exportSingleTilePng(buildConfig(), tile)
+    store.openExportPreview({
+      blob: res.blob,
+      filename: res.filename,
+      title: `${store.title.value} · ${tile.id}`,
+      width: res.width,
+      height: res.height
+    })
+    store.showToast(`已生成分块图纸：${tile.filename}`, 'success')
   } catch (err) {
     store.showToast(err instanceof Error ? err.message : '分块导出失败', 'warning')
   } finally {
@@ -107,7 +123,7 @@ async function handleTileZipExport(includeMerged = false) {
 async function handlePurePixelExport() {
   isBusy.value = true
   try {
-    await exportPurePixelPng(
+    const res = await exportPurePixelPng(
       store.title.value,
       store.width.value,
       store.height.value,
@@ -116,7 +132,16 @@ async function handlePurePixelExport() {
       exportMirrorH.value,
       exportMirrorV.value
     )
-    store.showToast('纯像素透明底原图已导出 (PNG)', 'success')
+    if (res) {
+      store.openExportPreview({
+        blob: res.blob,
+        filename: res.filename,
+        title: `${store.title.value} (纯像素图)`,
+        width: res.width,
+        height: res.height
+      })
+    }
+    store.showToast('纯像素透明底原图已生成 (PNG)', 'success')
   } catch (err) {
     store.showToast(err instanceof Error ? err.message : '像素图导出失败', 'warning')
   } finally {
@@ -290,8 +315,8 @@ async function handlePurePixelExport() {
                 <span class="tile-badge active">推荐直接下载</span>
               </h4>
               <p>
-                直接生成单张完整超清图纸（不拆分拼板，最高支持 208×208 放大后每个格子色号依然锐利），包含标题栏、Mard
-                {{ store.paletteSeries.value }}色标识、四向坐标标尺、10格基准线及底部色号用量统计表。
+                直接生成单张完整超清图纸（不拆分拼板，最高支持 208×208 放大后每个格子色号依然锐利），包含标题栏、{{ store.brandSystem.value }}
+                {{ store.paletteKit.value }}色标识、四向坐标标尺、10格基准线及底部色号用量统计表。
               </p>
               <label class="opt-check" style="margin-top: 8px">
                 <input type="checkbox" v-model="exportShowSplitLines" />

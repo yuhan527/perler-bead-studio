@@ -2,8 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { CellDelta } from '../types/bead'
 import { getBeadByCode } from '../data/beadPalette'
+import { formatBrandCode } from '../data/brandMapping'
 import { useStudioStore } from '../composables/useStudioStore'
-import { bresenhamLine, getSymmetricPoints } from '../utils/drawingAlgorithms'
+import { bresenhamLine, getBrushStampPoints, getSymmetricPoints } from '../utils/drawingAlgorithms'
 import { drawMeltedBeadCell, drawWatermarkOnRect } from '../utils/blueprintExporter'
 import AppIcon from './AppIcon.vue'
 
@@ -78,6 +79,7 @@ const beadSpriteCache = new Map<string, HTMLCanvasElement>()
 // Cached static overlay (dim mask + gridlines + rulers) so 2Hz highlight animation ONLY strokes outlines
 let staticHighlightCanvas: HTMLCanvasElement | null = null
 let staticHighlightDirty = true
+let loadedRefImg: HTMLImageElement | null = null
 
 // rAF scheduling flags
 let rafMainPending = false
@@ -96,6 +98,10 @@ const highlightedBead = computed(() =>
 )
 
 const zoomPercent = computed(() => Math.round((cellSize.value / 16) * 100))
+
+function displayCode(code: string): string {
+  return formatBrandCode(code, store.brandSystem.value)
+}
 
 function getCssVar(name: string, fallback: string): string {
   const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
@@ -253,6 +259,15 @@ function renderMainLayer() {
   ctx.imageSmoothingEnabled = store.viewOptions.renderStyle === 'bead'
   ctx.drawImage(offscreenBaseCanvas, panX.value, panY.value, bw, bh)
   ctx.restore()
+
+  // Optional pixel-aligned semi-transparent original reference image underlay/overlay for fine hand-editing
+  if (store.showReferenceImage.value && loadedRefImg && loadedRefImg.complete) {
+    ctx.save()
+    ctx.globalAlpha = Math.max(0.05, Math.min(0.75, store.referenceOpacity.value))
+    ctx.imageSmoothingEnabled = true
+    ctx.drawImage(loadedRefImg, panX.value, panY.value, bw, bh)
+    ctx.restore()
+  }
 }
 
 function scheduleMainRender() {
@@ -541,17 +556,33 @@ function drawHoverCursor(ctx: CanvasRenderingContext2D) {
   const ox = panX.value
   const oy = panY.value
 
-  const pts =
-    store.activeTool.value === 'eyedropper'
-      ? [hc]
-      : getSymmetricPoints(hc.x, hc.y, w, h, store.symmetryMode.value)
+  const basePts =
+    store.activeTool.value === 'brush' || store.activeTool.value === 'eraser'
+      ? getBrushStampPoints(hc.x, hc.y, store.brushSize.value, w, h)
+      : [hc]
+
+  const allPts: Array<{ x: number; y: number; primary: boolean }> = []
+  const seen = new Set<number>()
+  for (const bp of basePts) {
+    const symPts =
+      store.activeTool.value === 'eyedropper'
+        ? [bp]
+        : getSymmetricPoints(bp.x, bp.y, w, h, store.symmetryMode.value)
+    for (let i = 0; i < symPts.length; i++) {
+      const p = symPts[i]
+      const key = p.y * w + p.x
+      if (seen.has(key)) continue
+      seen.add(key)
+      allPts.push({ x: p.x, y: p.y, primary: i === 0 })
+    }
+  }
 
   ctx.save()
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i]
+  for (let i = 0; i < allPts.length; i++) {
+    const p = allPts[i]
     const px = ox + p.x * cs
     const py = oy + p.y * cs
-    ctx.strokeStyle = i === 0 ? '#D96F49' : 'rgba(217, 111, 73, 0.65)'
+    ctx.strokeStyle = p.primary ? '#D96F49' : 'rgba(217, 111, 73, 0.65)'
     ctx.lineWidth = 2
     ctx.strokeRect(px + 1, py + 1, Math.max(1, cs - 2), Math.max(1, cs - 2))
   }
@@ -602,6 +633,45 @@ function renderOverlayLayer(timestamp = performance.now()) {
       ctx.stroke()
       ctx.restore()
     }
+  }
+
+  // Optional Focus Row crafting guide (dims other rows so handcrafting never loses line alignment)
+  const fRow = store.focusRow.value
+  if (fRow !== null && fRow >= 0 && fRow < store.height.value) {
+    const cs = cellSize.value
+    const ox = panX.value
+    const oy = panY.value
+    const bw = store.width.value * cs
+    const bh = store.height.value * cs
+    const rowTop = oy + fRow * cs
+    const rowBot = rowTop + cs
+
+    ctx.save()
+    ctx.fillStyle = store.theme.value === 'dark' ? 'rgba(8, 6, 5, 0.56)' : 'rgba(28, 22, 16, 0.44)'
+    if (fRow > 0) {
+      ctx.fillRect(ox, oy, bw, fRow * cs)
+    }
+    if (fRow + 1 < store.height.value) {
+      ctx.fillRect(ox, rowBot, bw, bh - (fRow + 1) * cs)
+    }
+    ctx.strokeStyle = '#D96F49'
+    ctx.lineWidth = 2.2
+    ctx.strokeRect(ox, rowTop, bw, cs)
+    ctx.restore()
+  }
+
+  // Optional subtle Crosshair row/column highlight
+  if (store.viewOptions.showCrosshair && hoverCell.value && !isPanning.value && !isPinching.value) {
+    const cs = cellSize.value
+    const ox = panX.value
+    const oy = panY.value
+    const bw = store.width.value * cs
+    const bh = store.height.value * cs
+    ctx.save()
+    ctx.fillStyle = 'rgba(217, 111, 73, 0.12)'
+    ctx.fillRect(ox + hoverCell.value.x * cs, oy, cs, bh)
+    ctx.fillRect(ox, oy + hoverCell.value.y * cs, bw, cs)
+    ctx.restore()
   }
 
   drawGridAndRulers(ctx)
@@ -698,6 +768,7 @@ function renderTextLayerNow() {
   const font3 = `700 ${baseFont}px "JetBrains Mono", Consolas, monospace`
   const font4 = `700 ${Math.max(6, baseFont - 1.5)}px "JetBrains Mono", Consolas, monospace`
 
+  const brand = store.brandSystem.value
   for (let y = rowStart; y <= rowEnd; y++) {
     const cy = oy + y * cs + cs * 0.52
     for (let x = colStart; x <= colEnd; x++) {
@@ -705,9 +776,10 @@ function renderTextLayerNow() {
       if (!code) continue
       const bead = getBeadByCode(code)
       if (!bead) continue
-      ctx.font = code.length >= 4 ? font4 : font3
+      const label = formatBrandCode(code, brand)
+      ctx.font = label.length >= 4 ? font4 : font3
       ctx.fillStyle = bead.textColor
-      ctx.fillText(code, ox + x * cs + cs * 0.5, cy)
+      ctx.fillText(label, ox + x * cs + cs * 0.5, cy)
     }
   }
   ctx.restore()
@@ -809,18 +881,23 @@ function applyStrokeSegment(x0: number, y0: number, x1: number, y1: number) {
   const updates: Array<{ index: number; next: string | null }> = []
   const grid = store.grid.value
 
+  const bSize = store.brushSize.value
   for (let i = 0; i < linePts.length; i++) {
     const pt = linePts[i]
-    const symPts = getSymmetricPoints(pt.x, pt.y, w, h, store.symmetryMode.value)
-    for (let j = 0; j < symPts.length; j++) {
-      const sp = symPts[j]
-      const idx = sp.y * w + sp.x
-      const curVal = grid[idx]
-      if (curVal !== targetVal) {
-        if (!strokeOriginalMap.has(idx)) {
-          strokeOriginalMap.set(idx, curVal)
+    const stampPts = getBrushStampPoints(pt.x, pt.y, bSize, w, h)
+    for (let s = 0; s < stampPts.length; s++) {
+      const spBase = stampPts[s]
+      const symPts = getSymmetricPoints(spBase.x, spBase.y, w, h, store.symmetryMode.value)
+      for (let j = 0; j < symPts.length; j++) {
+        const sp = symPts[j]
+        const idx = sp.y * w + sp.x
+        const curVal = grid[idx]
+        if (curVal !== targetVal) {
+          if (!strokeOriginalMap.has(idx)) {
+            strokeOriginalMap.set(idx, curVal)
+          }
+          updates.push({ index: idx, next: targetVal })
         }
-        updates.push({ index: idx, next: targetVal })
       }
     }
   }
@@ -1114,8 +1191,16 @@ function onKeyDown(e: KeyboardEvent) {
     store.activeTool.value = 'eyedropper'
   } else if (e.key.toLowerCase() === 'h') {
     store.activeTool.value = 'hand'
+  } else if (e.key === 'ArrowUp' && store.focusRow.value !== null) {
+    e.preventDefault()
+    store.stepFocusRow(-1)
+  } else if (e.key === 'ArrowDown' && store.focusRow.value !== null) {
+    e.preventDefault()
+    store.stepFocusRow(1)
   } else if (e.key === 'Escape' && store.highlightCode.value) {
     store.clearHighlight()
+  } else if (e.key === 'Escape' && store.focusRow.value !== null) {
+    store.setFocusRow(null)
   }
 }
 
@@ -1176,7 +1261,10 @@ watch(
     store.viewOptions.showPegboardLines,
     store.viewOptions.pegboardSize,
     store.viewOptions.showRulers,
+    store.viewOptions.showCrosshair,
     store.symmetryMode.value,
+    store.brushSize.value,
+    store.focusRow.value,
     store.watermark.enabled,
     store.watermark.text,
     store.watermark.mode,
@@ -1190,9 +1278,34 @@ watch(
 )
 
 watch(
-  () => store.viewOptions.showCodes,
+  () => [store.viewOptions.showCodes, store.brandSystem.value],
   () => {
     renderTextLayerNow()
+  }
+)
+
+watch(
+  () => store.referenceImageUrl.value,
+  (url) => {
+    if (!url) {
+      loadedRefImg = null
+      scheduleMainRender()
+      return
+    }
+    const img = new Image()
+    img.onload = () => {
+      loadedRefImg = img
+      scheduleMainRender()
+    }
+    img.src = url
+  },
+  { immediate: true }
+)
+
+watch(
+  () => [store.showReferenceImage.value, store.referenceOpacity.value],
+  () => {
+    scheduleMainRender()
   }
 )
 
@@ -1252,11 +1365,37 @@ onBeforeUnmount(() => {
         :style="{ backgroundColor: highlightedBead.hex }"
       />
       <span>
-        手工作业高亮追踪：<strong>{{ highlightedBead.code }} {{ highlightedBead.name }}</strong>
+        手工作业高亮追踪：<strong>{{ displayCode(highlightedBead.code) }}</strong>
         （共 {{ store.boardStats.value.colorIndexMap.get(highlightedBead.code)?.length ?? 0 }} 颗，2Hz 闪烁提示中）
       </span>
       <button class="studio-btn" @click="store.clearHighlight()">
         <AppIcon name="close" :size="13" /> 退出高亮 (Esc)
+      </button>
+    </div>
+
+    <!-- Focus Row Crafting Guide Banner -->
+    <div v-else-if="store.focusRow.value !== null" class="highlight-banner row-guide-banner">
+      <span>
+        逐行摆豆防串行：<strong>第 {{ store.focusRow.value + 1 }} / {{ store.height.value }} 行</strong>
+      </span>
+      <button
+        class="studio-btn small-inline"
+        :disabled="store.focusRow.value <= 0"
+        title="上一行 (↑)"
+        @click="store.stepFocusRow(-1)"
+      >
+        ↑ 上一行
+      </button>
+      <button
+        class="studio-btn small-inline"
+        :disabled="store.focusRow.value >= store.height.value - 1"
+        title="下一行 (↓)"
+        @click="store.stepFocusRow(1)"
+      >
+        ↓ 下一行
+      </button>
+      <button class="studio-btn small-inline" @click="store.setFocusRow(null)">
+        <AppIcon name="close" :size="12" /> 退出
       </button>
     </div>
 
@@ -1293,7 +1432,7 @@ onBeforeUnmount(() => {
         </span>
         <span class="hud-chip" v-if="hoveredBead">
           <span class="mini-swatch" :style="{ backgroundColor: hoveredBead.hex }" />
-          <strong class="mono">{{ hoveredBead.code }}</strong>
+          <strong class="mono">{{ displayCode(hoveredBead.code) }}</strong>
           <span>{{ hoveredBead.name }}</span>
         </span>
         <span class="hud-hint" v-else>
@@ -1363,6 +1502,16 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   border: 1px solid rgba(0, 0, 0, 0.2);
   flex-shrink: 0;
+}
+
+.row-guide-banner {
+  gap: 7px;
+}
+
+.small-inline {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11.5px;
 }
 
 .canvas-viewport {

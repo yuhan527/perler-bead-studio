@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
+import { findClosestSubstitutes } from '../data/beadPalette'
+import { formatBrandCode } from '../data/brandMapping'
 import { useStudioStore } from '../composables/useStudioStore'
 import AppIcon from './AppIcon.vue'
 
@@ -7,6 +10,16 @@ const emit = defineEmits<{
 }>()
 
 const store = useStudioStore()
+const swapTargetCode = ref<string | null>(null)
+
+function displayCode(code: string): string {
+  return formatBrandCode(code, store.brandSystem.value)
+}
+
+const swapCandidates = computed(() => {
+  if (!swapTargetCode.value) return []
+  return findClosestSubstitutes(swapTargetCode.value, store.matchingPalette.value, 6)
+})
 
 function onRowClick(code: string) {
   const willActivate = store.highlightCode.value !== code
@@ -14,6 +27,15 @@ function onRowClick(code: string) {
   if (willActivate) {
     emit('highlight-selected', code)
   }
+}
+
+function toggleSwapTray(code: string) {
+  swapTargetCode.value = swapTargetCode.value === code ? null : code
+}
+
+function applySwap(fromCode: string, toCode: string) {
+  store.replaceColorEverywhere(fromCode, toCode)
+  swapTargetCode.value = null
 }
 </script>
 
@@ -107,45 +129,87 @@ function onRowClick(code: string) {
       <div
         v-for="item in store.bomItems.value"
         :key="item.code"
-        class="bom-row"
-        :class="{
-          highlighted: store.highlightCode.value === item.code,
-          completed: item.completed
-        }"
-        @click="onRowClick(item.code)"
+        class="bom-item-wrap"
       >
-        <label class="done-check" @click.stop title="勾选：该色已摆豆完成">
-          <input
-            type="checkbox"
-            :checked="item.completed"
-            @change="store.toggleCompletedColor(item.code)"
-          />
-        </label>
-
         <div
-          class="bom-swatch"
-          :style="{ backgroundColor: item.color.hex }"
-          :title="`${item.code} (${item.color.hex})`"
-        />
+          class="bom-row"
+          :class="{
+            highlighted: store.highlightCode.value === item.code,
+            completed: item.completed
+          }"
+          @click="onRowClick(item.code)"
+        >
+          <label class="done-check" @click.stop title="勾选：该色已摆豆完成">
+            <input
+              type="checkbox"
+              :checked="item.completed"
+              @change="store.toggleCompletedColor(item.code)"
+            />
+          </label>
 
-        <div class="bom-meta">
-          <div class="bom-code-row">
-            <strong class="mono bom-code">{{ item.code }}</strong>
-            <span v-if="item.color.isSpecialEffect" class="effect-mini">
-              {{ item.color.effectType ?? '效果色' }}
-            </span>
+          <div
+            class="bom-swatch"
+            :style="{ backgroundColor: item.color.hex }"
+            :title="`${displayCode(item.code)} (${item.color.hex})`"
+          />
+
+          <div class="bom-meta">
+            <div class="bom-code-row">
+              <strong class="mono bom-code">{{ displayCode(item.code) }}</strong>
+              <span v-if="store.outOfStockCodes.value.has(item.code)" class="oos-mini">
+                缺货
+              </span>
+              <span v-else-if="item.color.isSpecialEffect" class="effect-mini">
+                {{ item.color.effectType ?? '效果色' }}
+              </span>
+            </div>
+          </div>
+
+          <div class="bom-right">
+            <span class="bom-count mono">×{{ item.count }}</span>
+            <button
+              class="swap-trigger-btn"
+              :class="{ active: swapTargetCode === item.code }"
+              title="全图一键替换为最相近色号（缺豆救急）"
+              @click.stop="toggleSwapTray(item.code)"
+            >
+              换色
+            </button>
+            <button
+              class="pick-btn"
+              title="设为当前画笔颜色"
+              @click.stop="store.selectColor(item.code)"
+            >
+              <AppIcon name="brush" :size="12" />
+            </button>
           </div>
         </div>
 
-        <div class="bom-right">
-          <span class="bom-count mono">×{{ item.count }}</span>
-          <button
-            class="pick-btn"
-            title="设为当前画笔颜色"
-            @click.stop="store.selectColor(item.code)"
-          >
-            <AppIcon name="brush" :size="12" />
-          </button>
+        <!-- Inline Closest-Color Global Swap Tray -->
+        <div v-if="swapTargetCode === item.code" class="swap-tray" @click.stop>
+          <div class="swap-tray-head">
+            <span>替色 {{ displayCode(item.code) }}（按色差推荐平替）</span>
+            <button
+              class="stock-mini-btn"
+              :class="{ active: store.outOfStockCodes.value.has(item.code) }"
+              @click="store.toggleOutOfStock(item.code)"
+            >
+              {{ store.outOfStockCodes.value.has(item.code) ? '已标缺货' : '标为缺货' }}
+            </button>
+          </div>
+          <div class="swap-options">
+            <button
+              v-for="cand in swapCandidates"
+              :key="cand.color.code"
+              class="swap-chip"
+              :title="`点击将全图 ${item.count} 颗 ${displayCode(item.code)} 替换为 ${displayCode(cand.color.code)} (ΔE ${cand.deltaE.toFixed(1)})`"
+              @click="applySwap(item.code, cand.color.code)"
+            >
+              <span class="swap-dot" :style="{ backgroundColor: cand.color.hex }" />
+              <span class="mono swap-code">{{ displayCode(cand.color.code) }}</span>
+              <span class="mono swap-de">Δ{{ cand.deltaE.toFixed(0) }}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -415,5 +479,118 @@ function onRowClick(code: string) {
 .pick-btn:hover {
   background: var(--bg-card);
   color: var(--accent);
+}
+
+.bom-item-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.oos-mini {
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #c84040;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.swap-trigger-btn {
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  transition: all 0.12s ease;
+}
+
+.swap-trigger-btn:hover,
+.swap-trigger-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.swap-tray {
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px dashed var(--accent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.swap-tray-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.stock-mini-btn {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid rgba(200, 64, 64, 0.35);
+  color: #c84040;
+  background: rgba(200, 64, 64, 0.08);
+}
+
+.stock-mini-btn.active {
+  background: #c84040;
+  color: #ffffff;
+}
+
+.swap-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.swap-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 5px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card-soft);
+  color: var(--text-primary);
+  font-size: 10.5px;
+  transition: all 0.12s ease;
+}
+
+.swap-chip:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.swap-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  flex-shrink: 0;
+}
+
+.swap-code {
+  font-weight: 800;
+  font-size: 10.5px;
+}
+
+.swap-de {
+  margin-left: auto;
+  font-size: 9px;
+  color: var(--text-muted);
 }
 </style>

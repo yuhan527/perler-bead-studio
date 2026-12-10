@@ -2,9 +2,13 @@ import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import type {
   BomItem,
   BomSortMode,
+  BrandSystem,
+  BrushSize,
   CellDelta,
+  ExportPreviewPayload,
   HistoryEntry,
   HistoryRecordSource,
+  PaletteKit,
   PaletteSeries,
   ResizeStrategy,
   SavedBlueprintRecord,
@@ -17,15 +21,17 @@ import type {
 import {
   BEAD_COLOR_MAP,
   compareBeadCodes,
-  getActivePalette,
-  getBeadByCode
+  getBeadByCode,
+  getPaletteByKit
 } from '../data/beadPalette'
+import { formatBrandCode } from '../data/brandMapping'
 import {
   computeDenoiseDeltas,
   computeFlipHDeltas,
   computeFlipVDeltas,
   computeRotate90CW,
   computeShiftDeltas,
+  computeTransparentReinforceDeltas,
   floodFillBFS,
   getSymmetricPoints
 } from '../utils/drawingAlgorithms'
@@ -126,6 +132,13 @@ function createStudioStore() {
   const width = ref<number>(savedDraft?.width ?? 40)
   const height = ref<number>(savedDraft?.height ?? 40)
   const paletteSeries = ref<PaletteSeries>(savedDraft?.paletteSeries ?? '221')
+  const paletteKit = ref<PaletteKit>(
+    savedDraft?.paletteKit ?? (savedDraft?.paletteSeries === '291' ? '291' : '221')
+  )
+  const brandSystem = ref<BrandSystem>(savedDraft?.brandSystem ?? 'MARD')
+  const outOfStockCodes = ref<Set<string>>(
+    new Set((savedDraft?.outOfStockCodes ?? []).filter((c) => BEAD_COLOR_MAP.has(c)))
+  )
   const excludeSpecialEffects = ref<boolean>(savedDraft?.excludeSpecialEffects ?? true)
 
   const initialGrid = savedDraft
@@ -139,7 +152,13 @@ function createStudioStore() {
   const dirtyIndices = shallowRef<number[] | null>(null)
 
   const activeTool = ref<ToolType>('brush')
+  const brushSize = ref<BrushSize>(1)
   const symmetryMode = ref<SymmetryMode>('none')
+  const focusRow = ref<number | null>(null)
+  const referenceImageUrl = ref<string | null>(null)
+  const showReferenceImage = ref<boolean>(false)
+  const referenceOpacity = ref<number>(0.34)
+  const exportPreview = shallowRef<ExportPreviewPayload | null>(null)
   const activeColorCode = ref<string>('F02')
   const recentCodes = ref<string[]>(
     savedDraft?.recentCodes?.filter((c) => BEAD_COLOR_MAP.has(c)) ?? [
@@ -318,12 +337,10 @@ function createStudioStore() {
   }
 
   // ==================== Computed Indexes & BOM ====================
-  const activePalette = computed(() =>
-    getActivePalette(paletteSeries.value, false)
-  )
+  const activePalette = computed(() => getPaletteByKit(paletteKit.value, false))
 
   const matchingPalette = computed(() =>
-    getActivePalette(paletteSeries.value, excludeSpecialEffects.value)
+    getPaletteByKit(paletteKit.value, excludeSpecialEffects.value, outOfStockCodes.value)
   )
 
   const activeColor = computed(() => getBeadByCode(activeColorCode.value) ?? activePalette.value[0])
@@ -548,7 +565,8 @@ function createStudioStore() {
     // If picking a 291-only color from canvas while in 221 mode, gently notify or allow switching
     if (bead.series === '291' && paletteSeries.value === '221' && options?.fromEyedropper) {
       paletteSeries.value = '291'
-      showToast(`吸取色号 ${code} 属于 291 色库，已自动切换至 291 色库`, 'info')
+      paletteKit.value = '291'
+      showToast(`吸取色号 ${formatBrandCode(code, brandSystem.value)} 属于 291 色库，已自动切换至 291 色库`, 'info')
     }
     activeColorCode.value = code
     const nextRecent = [code, ...recentCodes.value.filter((c) => c !== code)].slice(
@@ -560,12 +578,13 @@ function createStudioStore() {
     if (options?.fromEyedropper) {
       rightTab.value = 'palette'
       locateColorSignal.value = { code, nonce: Date.now() }
-      showToast(`已吸取色号：${code} ${bead.name}`, 'success')
+      showToast(`已吸取色号：${formatBrandCode(code, brandSystem.value)}`, 'success')
     }
   }
 
   function setPaletteSeries(series: PaletteSeries) {
     paletteSeries.value = series
+    paletteKit.value = series
     const cur = getBeadByCode(activeColorCode.value)
     if (series === '221' && cur && cur.series === '291') {
       activeColorCode.value = 'F02'
@@ -576,6 +595,127 @@ function createStudioStore() {
         : '已切换全量 291 色库（含莫兰迪/皮肤扩展及特效豆）',
       'info'
     )
+  }
+
+  function setPaletteKit(kit: PaletteKit) {
+    paletteKit.value = kit
+    paletteSeries.value = kit === '291' ? '291' : '221'
+    const allowed = getPaletteByKit(kit, false)
+    if (allowed.length > 0 && !allowed.some((c) => c.code === activeColorCode.value)) {
+      activeColorCode.value = allowed[0].code
+    }
+    showToast(`已锁定「${kit}色套装」：色板与图片转图仅从当前套装选色`, 'info')
+  }
+
+  function setBrandSystem(brand: BrandSystem) {
+    brandSystem.value = brand
+    showToast(`已切换色号体系：${brand}（画布、色板、清单与导出图已同步换算）`, 'success')
+  }
+
+  function toggleOutOfStock(code: string) {
+    const next = new Set(outOfStockCodes.value)
+    const display = formatBrandCode(code, brandSystem.value)
+    if (next.has(code)) {
+      next.delete(code)
+      showToast(`已恢复库存：${display}`, 'info')
+    } else {
+      next.add(code)
+      showToast(`已标为缺货：${display}（转图与替色将自动避开）`, 'warning')
+    }
+    outOfStockCodes.value = next
+  }
+
+  function clearOutOfStock() {
+    if (outOfStockCodes.value.size === 0) return
+    outOfStockCodes.value = new Set()
+    showToast('已清空全部缺货标记', 'info')
+  }
+
+  function replaceColorEverywhere(fromCode: string, toCode: string) {
+    if (fromCode === toCode || !BEAD_COLOR_MAP.has(toCode)) return
+    const g = grid.value
+    const deltas: CellDelta[] = []
+    for (let i = 0; i < g.length; i++) {
+      if (g[i] === fromCode) {
+        deltas.push({ index: i, prev: fromCode, next: toCode })
+      }
+    }
+    if (deltas.length === 0) return
+    const fromLabel = formatBrandCode(fromCode, brandSystem.value)
+    const toLabel = formatBrandCode(toCode, brandSystem.value)
+    applyDeltas(deltas, `全图换色 (${fromLabel} → ${toLabel})`)
+    if (completedCodes.value.has(fromCode)) {
+      const nextDone = new Set(completedCodes.value)
+      nextDone.delete(fromCode)
+      completedCodes.value = nextDone
+    }
+    if (highlightCode.value === fromCode) {
+      highlightCode.value = toCode
+    }
+    showToast(`已将全图 ${deltas.length} 颗 ${fromLabel} 一键替换为 ${toLabel}`, 'success')
+  }
+
+  function reinforceTransparent(mode: 'fragile' | 'outline' = 'fragile') {
+    const transparentCode: 'H01' | 'T01' = paletteSeries.value === '291' ? 'T01' : 'H01'
+    const { deltas, addedCount } = computeTransparentReinforceDeltas(
+      grid.value,
+      width.value,
+      height.value,
+      transparentCode,
+      mode
+    )
+    if (addedCount === 0) {
+      showToast(
+        mode === 'fragile'
+          ? '当前图案结构已很稳固，未检测到需要加固的悬空细枝'
+          : '画布为空或已无外圈空位可加固',
+        'info'
+      )
+      return
+    }
+    const label = formatBrandCode(transparentCode, brandSystem.value)
+    applyDeltas(
+      deltas,
+      mode === 'fragile'
+        ? `易断处透明豆加固 (${addedCount} 颗 ${label})`
+        : `外圈 1 格透明豆加固 (${addedCount} 颗 ${label})`
+    )
+    showToast(`已用透明豆 ${label} 加固 ${addedCount} 处（可随时撤销）`, 'success')
+  }
+
+  function setFocusRow(row: number | null) {
+    if (row === null) {
+      focusRow.value = null
+      return
+    }
+    focusRow.value = Math.max(0, Math.min(height.value - 1, Math.round(row)))
+  }
+
+  function stepFocusRow(delta: number) {
+    if (focusRow.value === null) {
+      focusRow.value = delta >= 0 ? 0 : Math.max(0, height.value - 1)
+      return
+    }
+    const next = focusRow.value + delta
+    if (next < 0 || next >= height.value) return
+    focusRow.value = next
+  }
+
+  function setReferenceImage(url: string | null, autoShow = false) {
+    referenceImageUrl.value = url
+    if (!url) {
+      showReferenceImage.value = false
+    } else if (autoShow) {
+      showReferenceImage.value = true
+    }
+  }
+
+  function openExportPreview(payload: ExportPreviewPayload) {
+    exportPreview.value = payload
+  }
+
+  function closeExportPreview() {
+    exportPreview.value = null
   }
 
   function bucketFillAt(x: number, y: number) {
@@ -732,7 +872,12 @@ function createStudioStore() {
     )
   }
 
-  function applyConvertedGrid(newGrid: Array<string | null>, newW: number, newH: number) {
+  function applyConvertedGrid(
+    newGrid: Array<string | null>,
+    newW: number,
+    newH: number,
+    refImageDataUrl?: string
+  ) {
     const prevW = width.value
     const prevH = height.value
     const prevCells = gridToSparseCells(grid.value)
@@ -743,6 +888,11 @@ function createStudioStore() {
     grid.value = newGrid
     completedCodes.value = new Set()
     highlightCode.value = null
+    focusRow.value = null
+    if (refImageDataUrl) {
+      referenceImageUrl.value = refImageDataUrl
+      showReferenceImage.value = false
+    }
 
     if (newW === 58 || newH === 58 || newW === 29 || newH === 29) {
       viewOptions.pegboardSize = 29
@@ -839,6 +989,9 @@ function createStudioStore() {
         width: width.value,
         height: height.value,
         paletteSeries: paletteSeries.value,
+        paletteKit: paletteKit.value,
+        brandSystem: brandSystem.value,
+        outOfStockCodes: Array.from(outOfStockCodes.value),
         excludeSpecialEffects: excludeSpecialEffects.value,
         cells: gridToSparseCells(grid.value),
         completedCodes: Array.from(completedCodes.value),
@@ -857,6 +1010,9 @@ function createStudioStore() {
       width,
       height,
       paletteSeries,
+      paletteKit,
+      brandSystem,
+      outOfStockCodes,
       excludeSpecialEffects,
       gridVersion,
       completedCodes,
@@ -873,12 +1029,21 @@ function createStudioStore() {
     width,
     height,
     paletteSeries,
+    paletteKit,
+    brandSystem,
+    outOfStockCodes,
     excludeSpecialEffects,
     grid,
     gridVersion,
     dirtyIndices,
     activeTool,
+    brushSize,
     symmetryMode,
+    focusRow,
+    referenceImageUrl,
+    showReferenceImage,
+    referenceOpacity,
+    exportPreview,
     activeColorCode,
     activeColor,
     recentCodes,
@@ -919,6 +1084,17 @@ function createStudioStore() {
     redo,
     selectColor,
     setPaletteSeries,
+    setPaletteKit,
+    setBrandSystem,
+    toggleOutOfStock,
+    clearOutOfStock,
+    replaceColorEverywhere,
+    reinforceTransparent,
+    setFocusRow,
+    stepFocusRow,
+    setReferenceImage,
+    openExportPreview,
+    closeExportPreview,
     bucketFillAt,
     magicEraseAt,
     shiftCanvas,
