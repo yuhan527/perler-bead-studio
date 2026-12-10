@@ -950,10 +950,15 @@ export function convertImageToBeadGrid(
 }
 
 /**
- * Lightweight classifier that detects whether an uploaded image is flat-color
- * cartoon/vector/sticker art vs a continuous-tone photograph.
+ * Lightweight classifier that detects whether an uploaded image's FOREGROUND subject
+ * is flat-color cartoon/vector art vs a rich-gradient illustration or photograph.
+ * Ignores outer background-colored pixels so detailed stickers on white backgrounds
+ * are never misclassified as flat cartoons.
  */
-export function detectIsCartoonImage(img: HTMLImageElement): boolean {
+export function detectIsCartoonImage(
+  img: HTMLImageElement,
+  bgColor?: readonly [number, number, number]
+): boolean {
   const size = 96
   const canvas = document.createElement('canvas')
   canvas.width = size
@@ -965,11 +970,17 @@ export function detectIsCartoonImage(img: HTMLImageElement): boolean {
 
   let pairs = 0
   let flatPairs = 0
+  const isBg = (off: number) =>
+    bgColor
+      ? rgbDistance([data[off], data[off + 1], data[off + 2]], bgColor) <= 28
+      : false
+
   for (let y = 0; y < size; y++) {
     for (let x = 0; x + 1 < size; x++) {
       const o1 = (y * size + x) * 4
       const o2 = o1 + 4
       if (data[o1 + 3] < 128 || data[o2 + 3] < 128) continue
+      if (isBg(o1) && isBg(o2)) continue
       pairs++
       const diff =
         Math.abs(data[o1] - data[o2]) +

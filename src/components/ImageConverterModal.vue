@@ -173,8 +173,8 @@ function loadFile(file: File) {
     opts.removeBg = !detected.hasTransparentBorder
     opts.bgEdgeOnly = true
 
-    // Auto-detect flat cartoon vs continuous photo & pick a crisp default size if canvas is tiny
-    const isCartoon = detectIsCartoonImage(img)
+    // Auto-detect flat cartoon vs continuous photo (ignoring outer blank bg!) & pick a crisp default size
+    const isCartoon = detectIsCartoonImage(img, opts.removeBg ? detected.color : undefined)
     const curMax = Math.max(opts.targetWidth, opts.targetHeight)
     if (isCartoon) {
       if (curMax < 80) fitAspectToMax(80)
