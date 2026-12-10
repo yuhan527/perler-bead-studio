@@ -10,6 +10,7 @@ import {
   sampleImageColorAt,
   type ConversionResult
 } from '../utils/imageConverter'
+import { floodFillBFS } from '../utils/drawingAlgorithms'
 import { drawWatermarkOnRect, exportFullBlueprintPng } from '../utils/blueprintExporter'
 import AppIcon from './AppIcon.vue'
 
@@ -27,6 +28,7 @@ const isDragOver = ref(false)
 const sourceUrl = ref<string | null>(null)
 const loadedImage = ref<HTMLImageElement | null>(null)
 const isPickingBg = ref(false)
+const hollowSeeds = ref<Array<{ nx: number; ny: number }>>([])
 const lastResult = ref<ConversionResult | null>(null)
 const convertMs = ref<number>(0)
 
@@ -128,6 +130,7 @@ function loadFile(file: File) {
   const img = new Image()
   img.onload = () => {
     loadedImage.value = img
+    hollowSeeds.value = []
     // Auto-detect dominant outer edge color so remaining borders show clean empty grid only
     const detected = detectBorderBgColor(img)
     opts.bgColor = detected.color
@@ -231,12 +234,67 @@ function renderPreviewCanvas(result: ConversionResult) {
   }
 }
 
+function onPreviewCanvasClick(e: MouseEvent) {
+  const canvas = previewCanvasRef.value
+  const res = lastResult.value
+  if (!canvas || !res) return
+
+  const rect = canvas.getBoundingClientRect()
+  const nx = Math.max(0, Math.min(0.9999, (e.clientX - rect.left) / rect.width))
+  const ny = Math.max(0, Math.min(0.9999, (e.clientY - rect.top) / rect.height))
+  const gx = Math.floor(nx * res.width)
+  const gy = Math.floor(ny * res.height)
+  const code = res.grid[gy * res.width + gx]
+  if (!code) return
+
+  hollowSeeds.value = [...hollowSeeds.value, { nx, ny }]
+  runConversionNow()
+  store.showToast(`已抠空点击处的 ${code} 镂空区域（可随时点“撤销抠空”）`, 'success')
+}
+
+function undoLastHollow() {
+  if (hollowSeeds.value.length === 0) return
+  hollowSeeds.value = hollowSeeds.value.slice(0, -1)
+  runConversionNow()
+}
+
+function clearAllHollows() {
+  if (hollowSeeds.value.length === 0) return
+  hollowSeeds.value = []
+  runConversionNow()
+}
+
 function runConversionNow() {
   const img = loadedImage.value
   if (!img) return
   clampTargetSize()
   const t0 = performance.now()
   const res = convertImageToBeadGrid(img, { ...opts })
+
+  // Apply user-clicked interior hollow cutouts (e.g. enclosed gaps inside wreaths/rings)
+  if (hollowSeeds.value.length > 0) {
+    for (const seed of hollowSeeds.value) {
+      const gx = Math.max(0, Math.min(res.width - 1, Math.floor(seed.nx * res.width)))
+      const gy = Math.max(0, Math.min(res.height - 1, Math.floor(seed.ny * res.height)))
+      if (res.grid[gy * res.width + gx] === null) continue
+      const deltas = floodFillBFS(res.grid, res.width, res.height, [{ x: gx, y: gy }], null)
+      for (let i = 0; i < deltas.length; i++) {
+        res.grid[deltas[i].index] = null
+      }
+    }
+    const uniqueSet = new Set<string>()
+    let count = 0
+    for (let i = 0; i < res.grid.length; i++) {
+      const c = res.grid[i]
+      if (c !== null) {
+        count++
+        uniqueSet.add(c)
+      }
+    }
+    res.totalBeads = count
+    res.uniqueColors = uniqueSet.size
+  }
+
   convertMs.value = Math.round(performance.now() - t0)
   lastResult.value = res
   renderPreviewCanvas(res)
@@ -419,11 +477,32 @@ onBeforeUnmount(() => {
 
               <div class="preview-card">
                 <div class="preview-card-head">
-                  <span>拼豆图纸实时预览</span>
-                  <span v-if="lastResult" class="mono speed-tag">{{ convertMs }}ms</span>
+                  <span>拼豆预览（点击内部封闭区可直接抠镂空）</span>
+                  <div class="preview-head-right">
+                    <button
+                      v-if="hollowSeeds.length > 0"
+                      class="link-btn"
+                      @click="undoLastHollow"
+                    >
+                      撤销抠空({{ hollowSeeds.length }})
+                    </button>
+                    <button
+                      v-if="hollowSeeds.length > 1"
+                      class="link-btn"
+                      @click="clearAllHollows"
+                    >
+                      还原
+                    </button>
+                    <span v-if="lastResult" class="mono speed-tag">{{ convertMs }}ms</span>
+                  </div>
                 </div>
                 <div class="result-stage">
-                  <canvas ref="previewCanvasRef" class="result-canvas" />
+                  <canvas
+                    ref="previewCanvasRef"
+                    class="result-canvas clickable"
+                    title="点击任意内部封闭色块（如花环中间白底），一键抠成空白网格"
+                    @click="onPreviewCanvasClick"
+                  />
                 </div>
                 <div class="preview-foot" v-if="lastResult">
                   <span class="mono">
@@ -905,6 +984,16 @@ onBeforeUnmount(() => {
   image-rendering: pixelated;
   border-radius: 6px;
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.12);
+}
+
+.result-canvas.clickable {
+  cursor: crosshair;
+}
+
+.preview-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .preview-foot {
