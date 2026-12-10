@@ -143,6 +143,33 @@ export function drawWatermarkOnRect(
 }
 
 /**
+ * Draws a delicate crystal diagonal sheen on transparent beads (H01 / T01)
+ * so crafters can distinguish transparent beads from solid white H02 at a glance.
+ */
+export function drawTransparentBeadSheen(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number
+): void {
+  ctx.save()
+  ctx.fillStyle = '#EEF5F9'
+  ctx.fillRect(x, y, size, size)
+  ctx.beginPath()
+  ctx.rect(x, y, size, size)
+  ctx.clip()
+  ctx.strokeStyle = 'rgba(130, 175, 205, 0.35)'
+  ctx.lineWidth = Math.max(1, size * 0.05)
+  ctx.beginPath()
+  ctx.moveTo(x - size * 0.2, y + size * 0.8)
+  ctx.lineTo(x + size * 0.8, y - size * 0.2)
+  ctx.moveTo(x + size * 0.2, y + size * 1.2)
+  ctx.lineTo(x + size * 1.2, y + size * 0.2)
+  ctx.stroke()
+  ctx.restore()
+}
+
+/**
  * Renders a single realistic melted Perler bead cell (rounded body + specular highlight + melted center hole).
  */
 export function drawMeltedBeadCell(
@@ -568,6 +595,8 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
 
       if (params.renderStyle === 'bead') {
         drawMeltedBeadCell(ctx, x, y, cellSize, bead)
+      } else if (bead.effectType === '透明') {
+        drawTransparentBeadSheen(ctx, x, y, cellSize)
       } else {
         ctx.fillStyle = bead.hex
         ctx.fillRect(x, y, cellSize, cellSize)
@@ -723,8 +752,12 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
       const sh = 26
       const sx = cardX + 7
       const sy = cardY + (legendRowH - sh) / 2
-      ctx.fillStyle = item.color.hex
-      ctx.fillRect(sx, sy, sw, sh)
+      if (item.color.effectType === '透明') {
+        drawTransparentBeadSheen(ctx, sx, sy, sw)
+      } else {
+        ctx.fillStyle = item.color.hex
+        ctx.fillRect(sx, sy, sw, sh)
+      }
       ctx.strokeStyle = 'rgba(0,0,0,0.22)'
       ctx.strokeRect(sx, sy, sw, sh)
 

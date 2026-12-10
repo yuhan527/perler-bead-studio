@@ -172,7 +172,8 @@ function ensureOffscreenBase(dirtyIndices: number[] | null) {
         ctx.fillRect(x, y, 1, 1)
       } else {
         const bead = getBeadByCode(code)
-        ctx.fillStyle = bead ? bead.hex : canvasBg
+        // Distinguish transparent beads (H01 / T01) with a crisp ice-tint from pure white H02 on flat canvas
+        ctx.fillStyle = bead ? (bead.effectType === '透明' ? '#E4F0F7' : bead.hex) : canvasBg
         ctx.fillRect(x, y, 1, 1)
       }
     } else {
