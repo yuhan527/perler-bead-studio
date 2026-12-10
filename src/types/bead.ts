@@ -158,6 +158,7 @@ export interface ConvertOptions {
   mirrorH: boolean
   mirrorV: boolean
   cartoonMode: boolean
+  outlineWeight: 'thin' | 'normal' | 'bold' // controls black line-art thickness in cartoon mode
   colorMergeDeltaE: number // 0 ~ 16: merge minor visually-similar bead colors into dominant colors
   deltaEMetric: DeltaEMetric
   useColorLimit: boolean

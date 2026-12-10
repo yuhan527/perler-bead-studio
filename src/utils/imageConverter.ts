@@ -586,8 +586,15 @@ function highResMaskAndDownsample(
       }
 
       if (buckets) {
-        // Preserve crisp thin cartoon outlines (14% threshold keeps pom-pom, whiskers & toes unbroken!)
-        if (darkPx >= Math.max(1, opaquePx * 0.14)) {
+        // Controlled single-bead outline threshold prevents double-thick chunky black blobs
+        // from choking tiny faces (like Jerry's 12x12 face) while keeping crisp line art.
+        const outlineRatio =
+          options.outlineWeight === 'thin'
+            ? 0.52
+            : options.outlineWeight === 'bold'
+            ? 0.24
+            : 0.38
+        if (darkPx >= Math.max(1, opaquePx * outlineRatio)) {
           outData[oOff] = Math.round(darkR / darkPx)
           outData[oOff + 1] = Math.round(darkG / darkPx)
           outData[oOff + 2] = Math.round(darkB / darkPx)
@@ -595,9 +602,25 @@ function highResMaskAndDownsample(
           continue
         }
 
+        // Exclude dark line-art ink pixels from non-outline bucket selection so partial
+        // stroke overlap never wins over clean interior fill colors.
         let best: { count: number; sumR: number; sumG: number; sumB: number } | null = null
         for (const b of buckets.values()) {
+          const avgR = b.sumR / b.count
+          const avgG = b.sumG / b.count
+          const avgB = b.sumB / b.count
+          const avgLuma = 0.2126 * avgR + 0.7152 * avgG + 0.0722 * avgB
+          const avgChroma = Math.max(avgR, avgG, avgB) - Math.min(avgR, avgG, avgB)
+          if (avgLuma < 64 && avgChroma < 46 && darkPx < opaquePx * outlineRatio) {
+            continue
+          }
           if (!best || b.count > best.count) best = b
+        }
+        // Fallback if all buckets were dark
+        if (!best) {
+          for (const b of buckets.values()) {
+            if (!best || b.count > best.count) best = b
+          }
         }
         if (best) {
           outData[oOff] = Math.round(best.sumR / best.count)

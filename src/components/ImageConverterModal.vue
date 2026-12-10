@@ -46,6 +46,7 @@ const opts = reactive<ConvertOptions>({
   mirrorH: false,
   mirrorV: false,
   cartoonMode: true,
+  outlineWeight: 'normal',
   colorMergeDeltaE: 5,
   deltaEMetric: 'ciede2000',
   useColorLimit: true,
@@ -104,6 +105,7 @@ function fitAspectToMax(maxEdge = 156) {
  */
 function applyCartoonFlatPreset() {
   opts.cartoonMode = true
+  opts.outlineWeight = 'normal'
   opts.colorMergeDeltaE = 5
   opts.useColorLimit = true
   opts.maxColors = 18
@@ -787,6 +789,32 @@ onBeforeUnmount(() => {
                 <input type="checkbox" v-model="opts.cartoonMode" />
                 <span>卡通纯色采样（保留黑轮廓、消除边缘混合杂色与孤立杂点）</span>
               </label>
+              <div v-if="opts.cartoonMode" class="row-between">
+                <span style="font-size: 11.5px; color: var(--text-secondary)">黑线轮廓粗细</span>
+                <div class="pill-toggle">
+                  <button
+                    :class="{ active: opts.outlineWeight === 'thin' }"
+                    title="最清爽：适合小脸角色，尽量避免黑线糊成一团"
+                    @click="opts.outlineWeight = 'thin'"
+                  >
+                    极细清爽
+                  </button>
+                  <button
+                    :class="{ active: opts.outlineWeight === 'normal' }"
+                    title="单格锐利描边（默认推荐）"
+                    @click="opts.outlineWeight = 'normal'"
+                  >
+                    标准1格
+                  </button>
+                  <button
+                    :class="{ active: opts.outlineWeight === 'bold' }"
+                    title="加粗黑线，适合简单大块卡通"
+                    @click="opts.outlineWeight = 'bold'"
+                  >
+                    加粗描边
+                  </button>
+                </div>
+              </div>
               <div class="slider-row">
                 <span>相似色合并</span>
                 <input type="range" min="0" max="16" step="1" v-model.number="opts.colorMergeDeltaE" />
