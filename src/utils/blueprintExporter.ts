@@ -128,10 +128,10 @@ export function drawWatermarkOnRect(
     ctx.strokeText(text, 0, 0)
     ctx.fillText(text, 0, 0)
   } else {
-    // Finer, denser staggered diagonal anti-theft pattern that stays airy and unobtrusive over bead colors
+    // Balanced airy staggered diagonal anti-theft pattern (spaced cleanly without crowding beads or codes)
     const measured = Math.max(fontSize * 2.4, ctx.measureText(text).width)
-    const stepX = Math.round(measured + fontSize * 1.85)
-    const stepY = Math.round(fontSize * 2.75)
+    const stepX = Math.round(measured + fontSize * 3.8)
+    const stepY = Math.round(fontSize * 4.8)
     const diag = Math.hypot(rectW, rectH)
 
     ctx.translate(rectX + rectW / 2, rectY + rectH / 2)
