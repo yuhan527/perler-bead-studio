@@ -8,6 +8,7 @@ import {
   classifyImageStyle,
   convertImageToBeadGrid,
   detectBorderBgColor,
+  detectNativePixelGrid,
   renderAlignedReferenceDataUrl,
   sampleImageColorAt,
   type ConversionResult
@@ -47,6 +48,7 @@ const opts = reactive<ConvertOptions>({
   mirrorH: false,
   mirrorV: false,
   cartoonMode: true,
+  pixelArtMode: false,
   outlineWeight: 'normal',
   colorMergeDeltaE: 7,
   deltaEMetric: 'ciede2000',
@@ -108,6 +110,7 @@ function fitAspectToMax(maxEdge = 156) {
  */
 function applyCartoonFlatPreset() {
   opts.cartoonMode = true
+  opts.pixelArtMode = false
   opts.outlineWeight = 'normal'
   opts.colorMergeDeltaE = 7
   opts.useColorLimit = true
@@ -118,13 +121,42 @@ function applyCartoonFlatPreset() {
   opts.dithering = false
   opts.defringeEdge = true
   opts.autoTrimMargin = true
-  store.showToast('已切换「卡通纯色模式」（保护五官高光、块面纯色干净）', 'success')
+  store.showToast('已切换「卡通纯色模式」（保护五官/腮红高光、块面纯色干净）', 'success')
+}
+
+function applyPixelArt1to1Preset() {
+  const img = loadedImage.value
+  opts.cartoonMode = true
+  opts.pixelArtMode = true
+  opts.outlineWeight = 'thin'
+  opts.colorMergeDeltaE = 3.5
+  opts.useColorLimit = true
+  opts.maxColors = 16
+  opts.sharpen = 0
+  opts.contrast = 0
+  opts.saturation = 0
+  opts.dithering = false
+  opts.defringeEdge = false
+  opts.autoTrimMargin = true
+  opts.fitMode = 'contain'
+  if (img) {
+    const det = detectNativePixelGrid(img, opts.removeBg, opts.bgColor, opts.bgTolerance)
+    opts.targetWidth = det.width
+    opts.targetHeight = det.height
+    store.showToast(
+      `已启用「像素画 1:1 还原」：自动对齐原图 ${det.width}×${det.height} 格，1格细线+完整保留腮红！`,
+      'success'
+    )
+  } else {
+    store.showToast('已启用「像素画 1:1 中心核还原模式」', 'success')
+  }
 }
 
 function applyIllustrationPreset() {
   opts.cartoonMode = true
+  opts.pixelArtMode = false
   opts.outlineWeight = 'thin'
-  opts.colorMergeDeltaE = 4.5
+  opts.colorMergeDeltaE = 3.5
   opts.useColorLimit = true
   opts.maxColors = 28
   opts.sharpen = 0
@@ -133,12 +165,13 @@ function applyIllustrationPreset() {
   opts.dithering = false
   opts.defringeEdge = true
   opts.autoTrimMargin = true
-  store.showToast('已切换「插画渐变模式」（保留柔和光影、无抖动杂点）', 'success')
+  store.showToast('已切换「插画渐变模式」（完整保留柔粉腮红光影、无抖动杂点）', 'success')
 }
 
 function applyPortraitHdPreset() {
   fitAspectToMax(156)
   opts.cartoonMode = false
+  opts.pixelArtMode = false
   opts.colorMergeDeltaE = 3
   opts.excludeSpecialEffects = true
   opts.deltaEMetric = 'ciede2000'
@@ -192,6 +225,7 @@ function loadFile(file: File) {
     opts.bgEdgeOnly = true
 
     // Auto-detect 3-tier style: flat cartoon vs soft illustration vs realistic photo (NEVER force noisy dithering!)
+    opts.pixelArtMode = false
     const style = classifyImageStyle(img, opts.removeBg ? detected.color : undefined)
     const curMax = Math.max(opts.targetWidth, opts.targetHeight)
     if (style === 'cartoon') {
@@ -613,7 +647,15 @@ onBeforeUnmount(() => {
           <div class="quick-actions">
             <button
               class="mini-chip"
-              :class="{ active: opts.cartoonMode && opts.colorMergeDeltaE >= 6 }"
+              :class="{ active: opts.pixelArtMode }"
+              title="专为 AI 像素风图/像素贴纸设计：自动识别原图真实格子数并取中心核还原，1格细黑线绝不加粗、100%保留腮红小点！"
+              @click="applyPixelArt1to1Preset"
+            >
+              像素1:1还原
+            </button>
+            <button
+              class="mini-chip"
+              :class="{ active: !opts.pixelArtMode && opts.cartoonMode && opts.colorMergeDeltaE >= 6 }"
               title="专为卡通/动漫/贴纸优化：抗光晕保边采样 + 连通纯色拉平 + 去杂点，块面纯色不花"
               @click="applyCartoonFlatPreset"
             >
@@ -621,15 +663,15 @@ onBeforeUnmount(() => {
             </button>
             <button
               class="mini-chip"
-              :class="{ active: opts.cartoonMode && opts.colorMergeDeltaE < 6 }"
-              title="专为柔和插画/3D公仔/水彩Q版优化：保留细腻光影，关闭麻点抖动"
+              :class="{ active: !opts.pixelArtMode && opts.cartoonMode && opts.colorMergeDeltaE < 6 }"
+              title="专为柔和插画/3D公仔/带柔粉腮红图优化：保留细腻光影与腮红层次，关闭麻点抖动"
               @click="applyIllustrationPreset"
             >
               插画渐变
             </button>
             <button
               class="mini-chip"
-              :class="{ active: !opts.cartoonMode }"
+              :class="{ active: !opts.pixelArtMode && !opts.cartoonMode }"
               title="156格按比例 + 细腻过渡，适合真人照片"
               @click="applyPortraitHdPreset"
             >

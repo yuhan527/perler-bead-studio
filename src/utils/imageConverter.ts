@@ -735,6 +735,44 @@ function highResMaskAndDownsample(
 
       const cellIdx = dy * dstW + dx
       const oOff = cellIdx * 4
+
+      // Pixel-Art 1:1 Center-Core Sampling: reads ONLY the central 50%x50% core of each pixel block
+      // so 1-cell outlines NEVER bloat to 2 cells, JPG block-edge ringing disappears, and 1-cell blush dots stay 100% crisp!
+      if (options.pixelArtMode) {
+        const bw = x1 - x0
+        const bh = y1 - y0
+        const cx0 = x0 + Math.floor(bw * 0.25)
+        const cx1 = Math.max(cx0 + 1, x1 - Math.floor(bw * 0.25))
+        const cy0 = y0 + Math.floor(bh * 0.25)
+        const cy1 = Math.max(cy0 + 1, y1 - Math.floor(bh * 0.25))
+
+        let coreTotal = 0
+        let coreOpaque = 0
+        let cR = 0
+        let cG = 0
+        let cB = 0
+        for (let py = cy0; py < cy1; py++) {
+          for (let px = cx0; px < cx1; px++) {
+            coreTotal++
+            const off = (py * workW + px) * 4
+            if (srcData[off + 3] < 128) continue
+            coreOpaque++
+            cR += srcData[off]
+            cG += srcData[off + 1]
+            cB += srcData[off + 2]
+          }
+        }
+        if (coreOpaque < Math.max(1, coreTotal * 0.45)) {
+          outData[oOff + 3] = 0
+        } else {
+          outData[oOff] = Math.round(cR / coreOpaque)
+          outData[oOff + 1] = Math.round(cG / coreOpaque)
+          outData[oOff + 2] = Math.round(cB / coreOpaque)
+          outData[oOff + 3] = 255
+        }
+        continue
+      }
+
       // Cell is empty if foreground coverage is below threshold
       const coverageThresh = options.cartoonMode ? 0.35 : 0.44
       if (opaquePx < totalPx * coverageThresh) {
@@ -891,8 +929,8 @@ function flattenCartoonRegions(
   const total = width * height
   const visited = new Uint8Array(total)
   const queue = new Int32Array(total)
-  const neighborMaxSq = 22 * 22
-  const regionMaxSq = 34 * 34
+  const neighborMaxSq = 18 * 18
+  const regionMaxSq = 28 * 28
 
   const isOutlineWall = (idx: number): boolean => {
     if (strokeMask && strokeMask[idx] === 1) return true
@@ -962,6 +1000,11 @@ function flattenCartoonRegions(
       const dbM = bufB[nIdx] - meanB
       if (drM * drM + dgM * dgM + dbM * dbM > regionMaxSq) return
 
+      // Hue / rosy-blush barrier: prevent soft pink cheek blush (higher R-G) from being flattened into peach skin!
+      const rgDiff = Math.abs((bufR[nIdx] - bufG[nIdx]) - (meanR - meanG))
+      const gbDiff = Math.abs((bufG[nIdx] - bufB[nIdx]) - (meanG - meanB))
+      if (rgDiff > 11 || gbDiff > 11) return
+
       visited[nIdx] = 1
       queue[tail++] = nIdx
       sumR += bufR[nIdx]
@@ -1025,12 +1068,12 @@ function consolidateSimilarColors(
     if (!bead) continue
     const [L, a, b] = bead.lab
     const chroma = Math.hypot(a, b)
-    // Protect critical focal details (eyes/outlines L<20, catchlights L>94, vivid accents)
-    const isProtectedDetail = L < 20 || L > 94 || chroma > 30
+    // Protect critical focal details (eyes/outlines L<20, catchlights L>94, vivid accents, and rosy blush a*>16)
+    const isProtectedDetail = L < 20 || L > 94 || chroma > 24 || a > 16
     const threshold = isProtectedDetail
-      ? mergeDeltaE * 0.5
+      ? mergeDeltaE * 0.45
       : count <= minorCutoff
-      ? mergeDeltaE * 1.45
+      ? mergeDeltaE * 1.35
       : mergeDeltaE
 
     let bestTarget: BeadColor | null = null
@@ -1223,11 +1266,13 @@ export function convertImageToBeadGrid(
     bufB[i] = b
   }
 
-  // In Cartoon Mode, smooth tiny local noise AND unify connected flat regions BEFORE bead quantization
-  // so smooth cartoon fur/skin/clothes never split into mottled two-tone camo speckles!
-  if (options.cartoonMode) {
-    applyCartoonEdgePreservingSmooth(bufR, bufG, bufB, emptyMask, width, height, 2)
-    flattenCartoonRegions(bufR, bufG, bufB, emptyMask, alignedStrokeMask, width, height)
+  // In Cartoon Flat-Color Mode (not Pixel-Art 1:1 or soft Illustration), smooth tiny noise & unify flat regions
+  // so smooth fur/clothes never mottle, while soft blush & gradients remain untouched in Illustration/Pixel modes!
+  if (options.cartoonMode && !options.pixelArtMode) {
+    applyCartoonEdgePreservingSmooth(bufR, bufG, bufB, emptyMask, width, height, options.colorMergeDeltaE >= 6 ? 2 : 1)
+    if (options.colorMergeDeltaE >= 6) {
+      flattenCartoonRegions(bufR, bufG, bufB, emptyMask, alignedStrokeMask, width, height)
+    }
   }
 
   // Optional 3x3 unsharp mask to crisp up eyes/edges on small pixel grids
@@ -1309,12 +1354,18 @@ export function convertImageToBeadGrid(
   }
 
   // Post-pass 2: In Cartoon Flat-Color Mode, clean up isolated 1-bead AND 2-bead stray speckles automatically
-  // (while protecting detected line-art stroke cells so thin colored outlines never break!)
-  if (options.cartoonMode) {
+  // (strictly protecting outlines, eyes, highlights, AND rosy cheek blush dots a*>16!)
+  if (options.cartoonMode && !options.pixelArtMode && options.colorMergeDeltaE >= 6) {
     const { deltas } = computeDenoiseDeltas(grid, width, height)
     for (let i = 0; i < deltas.length; i++) {
-      if (alignedStrokeMask && alignedStrokeMask[deltas[i].index] === 1) continue
-      grid[deltas[i].index] = deltas[i].next
+      const idx = deltas[i].index
+      if (alignedStrokeMask && alignedStrokeMask[idx] === 1) continue
+      const prevBead = getBeadByCode(deltas[i].prev)
+      if (prevBead) {
+        const [L, a, b] = prevBead.lab
+        if (L < 22 || L > 93 || Math.hypot(a, b) > 24 || a > 16) continue
+      }
+      grid[idx] = deltas[i].next
     }
     cleanupTwoBeadSpeckles(grid, alignedStrokeMask, width, height)
   }
@@ -1362,8 +1413,8 @@ function cleanupTwoBeadSpeckles(
     if (!bead) continue
     const [L, a, b] = bead.lab
     const chroma = Math.hypot(a, b)
-    // Never erase black pupils/lines, pure white highlights, or vivid eye/blush accents
-    if (L < 22 || L > 93 || chroma > 28) continue
+    // Never erase black pupils/lines, pure white highlights, vivid eye accents, or rosy blush dots
+    if (L < 22 || L > 93 || chroma > 24 || a > 16) continue
 
     // Check 4-connected component up to size 3
     const comp = [i]
@@ -1521,6 +1572,132 @@ export function detectIsCartoonImage(
   bgColor?: readonly [number, number, number]
 ): boolean {
   return classifyImageStyle(img, bgColor) !== 'photo'
+}
+
+/**
+ * Estimates the native logical pixel-art grid dimensions (width x height in beads)
+ * for pixel-art source images (e.g. AI-generated pixel-art stickers) by analyzing
+ * periodic gradient spikes (autocorrelation of row/column edge energy) across the trimmed subject.
+ */
+export function detectNativePixelGrid(
+  img: HTMLImageElement,
+  removeBg: boolean,
+  bgColor: readonly [number, number, number],
+  bgTolerance: number
+): { width: number; height: number; pitch: number; confidence: number } {
+  const crop = computeTrimmedSourceRect(img, removeBg, bgColor, bgTolerance)
+
+  // Work at up to 768px on the cropped subject so block edges are sharp
+  const maxWork = 768
+  const scale = Math.min(1, maxWork / Math.max(crop.sw, crop.sh))
+  const w = Math.max(32, Math.round(crop.sw * scale))
+  const h = Math.max(32, Math.round(crop.sh * scale))
+
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) {
+    return { width: 64, height: 64, pitch: 8, confidence: 0 }
+  }
+  ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, w, h)
+  const data = ctx.getImageData(0, 0, w, h).data
+
+  const colEnergy = new Float64Array(w)
+  const rowEnergy = new Float64Array(h)
+
+  for (let y = 1; y < h; y++) {
+    for (let x = 1; x < w; x++) {
+      const off = (y * w + x) * 4
+      const offL = off - 4
+      const offU = off - w * 4
+      const gx =
+        Math.abs(data[off] - data[offL]) +
+        Math.abs(data[off + 1] - data[offL + 1]) +
+        Math.abs(data[off + 2] - data[offL + 2])
+      const gy =
+        Math.abs(data[off] - data[offU]) +
+        Math.abs(data[off + 1] - data[offU + 1]) +
+        Math.abs(data[off + 2] - data[offU + 2])
+      if (gx > 32) colEnergy[x] += gx
+      if (gy > 32) rowEnergy[y] += gy
+    }
+  }
+
+  // Zero-mean normalize signals before autocorrelation
+  const normalize = (arr: Float64Array) => {
+    let mean = 0
+    for (let i = 0; i < arr.length; i++) mean += arr[i]
+    mean /= Math.max(1, arr.length)
+    let norm = 0
+    for (let i = 0; i < arr.length; i++) {
+      arr[i] -= mean
+      norm += arr[i] * arr[i]
+    }
+    return Math.sqrt(norm) || 1
+  }
+  const normC = normalize(colEnergy)
+  const normR = normalize(rowEnergy)
+
+  // Search integer pitch lags p in [4..28] corresponding to grids roughly 24..180 cells wide
+  const minLag = Math.max(4, Math.floor(Math.max(w, h) / 160))
+  const maxLag = Math.min(32, Math.floor(Math.min(w, h) / 18))
+  let bestLag = Math.max(minLag, Math.round(Math.max(w, h) / 72))
+  let bestScore = -Infinity
+
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    let scC = 0
+    for (let x = lag; x < w; x++) scC += colEnergy[x] * colEnergy[x - lag]
+    let scR = 0
+    for (let y = lag; y < h; y++) scR += rowEnergy[y] * rowEnergy[y - lag]
+
+    // Combine normalized lag correlation + slight harmonic bonus at 2*lag (characteristic of periodic pixel grids!)
+    let score = scC / (normC * normC) + scR / (normR * normR)
+    if (lag * 2 < Math.min(w, h) * 0.45) {
+      let sc2C = 0
+      for (let x = lag * 2; x < w; x++) sc2C += colEnergy[x] * colEnergy[x - lag * 2]
+      let sc2R = 0
+      for (let y = lag * 2; y < h; y++) sc2R += rowEnergy[y] * rowEnergy[y - lag * 2]
+      score += 0.45 * (sc2C / (normC * normC) + sc2R / (normR * normR))
+    }
+
+    if (score > bestScore) {
+      bestScore = score
+      bestLag = lag
+    }
+  }
+
+  // Refine pitch to 0.25px sub-pixel precision around bestLag by measuring phase alignment energy
+  let refinedPitch = bestLag
+  let bestPhaseEnergy = -1
+  for (let p = Math.max(3.5, bestLag - 1.2); p <= bestLag + 1.2; p += 0.2) {
+    let peakSum = 0
+    let samples = 0
+    for (let pos = p; pos < w - 1; pos += p) {
+      const idx = Math.round(pos)
+      peakSum += Math.max(0, colEnergy[idx])
+      samples++
+    }
+    for (let pos = p; pos < h - 1; pos += p) {
+      const idx = Math.round(pos)
+      peakSum += Math.max(0, rowEnergy[idx])
+      samples++
+    }
+    const avgPeak = samples > 0 ? peakSum / samples : 0
+    if (avgPeak > bestPhaseEnergy) {
+      bestPhaseEnergy = avgPeak
+      refinedPitch = p
+    }
+  }
+
+  const estW = Math.max(16, Math.min(208, Math.round(w / refinedPitch)))
+  const estH = Math.max(16, Math.min(208, Math.round(h / refinedPitch)))
+  return {
+    width: estW,
+    height: estH,
+    pitch: refinedPitch / scale,
+    confidence: Math.max(0, bestScore)
+  }
 }
 
 /**
