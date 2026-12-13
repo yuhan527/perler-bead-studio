@@ -806,7 +806,7 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
   }
 
   // Footer (Branded Creator Signature)
-  const creatorSig = params.watermark?.text?.trim() || '小红书 @予玥'
+  const creatorSig = params.watermark?.text?.trim() || '予玥·小红书'
   ctx.fillStyle = '#85776A'
   ctx.font = '600 13px "PingFang SC", "Microsoft YaHei", sans-serif'
   ctx.textAlign = 'center'

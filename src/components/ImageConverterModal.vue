@@ -1076,7 +1076,7 @@ onBeforeUnmount(() => {
                   class="studio-input"
                   type="text"
                   maxlength="40"
-                  placeholder="输入水印文字（如：@你的昵称 · 禁盗图）"
+                  placeholder="输入水印文字（如：予玥·小红书）"
                 />
                 <div class="slider-row">
                   <span>水印透明度</span>

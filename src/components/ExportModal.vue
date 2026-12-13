@@ -268,7 +268,7 @@ async function handlePurePixelExport() {
               class="studio-input wm-text-input"
               type="text"
               maxlength="40"
-              placeholder="输入水印文字（如：小红书 @予玥）"
+              placeholder="输入水印文字（如：予玥·小红书）"
             />
             <div class="wm-controls">
               <div class="wm-opacity">
