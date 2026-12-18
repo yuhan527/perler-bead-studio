@@ -19,6 +19,7 @@ import {
   type AdminBatchRecord
 } from '../utils/licenseService'
 import { triggerBlobDownload } from '../utils/blueprintExporter'
+import { buildZipBlob, type ZipFileEntry } from '../utils/zipBuilder'
 import { useLicense } from '../composables/useLicense'
 import { useStudioStore } from '../composables/useStudioStore'
 import AppIcon from './AppIcon.vue'
@@ -41,6 +42,7 @@ const activePasscode = ref('')
 const allAdminTiers = [...LICENSE_TIERS, OWNER_TIER_META]
 const activeTab = ref<'generate' | 'verify' | 'logs'>('generate')
 const selectedTier = ref<LicenseTier>('30D')
+const generatedTier = ref<LicenseTier>('30D')
 const batchCount = ref<number>(20)
 const batchNote = ref('')
 const generatedKeys = ref<string[]>([])
@@ -69,6 +71,7 @@ function handleLogin() {
 async function handleGenerateBatch() {
   const keys = generateBatchSignedKeys(selectedTier.value, batchCount.value)
   generatedKeys.value = keys
+  generatedTier.value = selectedTier.value
 
   let syncedCloud = false
   if (isCloudLicenseEnabled() && activePasscode.value) {
@@ -115,10 +118,44 @@ async function copyKeysText(keys: string[]) {
 function downloadKeysTxt(keys: string[], tier: LicenseTier) {
   if (keys.length === 0) return
   const meta = TIER_MAP[tier]
+  const cleanLabel = meta.label.replace(/\s+/g, '')
   const dateStr = new Date().toISOString().slice(0, 10)
   const blob = new Blob([keys.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' })
-  triggerBlobDownload(blob, `拼豆卡密_${meta.prefix}_${keys.length}个_${dateStr}.txt`)
-  store.showToast(`已下载 ${keys.length} 条卡密 .txt 文件`, 'success')
+  triggerBlobDownload(blob, `予玥拼好豆_${cleanLabel}_${meta.prefix}_${keys.length}个_${dateStr}.txt`)
+  store.showToast(`已下载「${cleanLabel}」${keys.length} 条卡密 .txt 文件`, 'success')
+}
+
+function handleDownloadAll4TiersZip() {
+  const encoder = new TextEncoder()
+  const dateStr = new Date().toISOString().slice(0, 10)
+  const entries: ZipFileEntry[] = []
+  const tiers: LicenseTier[] = ['1D', '3D', '7D', '30D']
+
+  tiers.forEach((tier, idx) => {
+    const meta = TIER_MAP[tier]
+    const cleanLabel = meta.label.replace(/\s+/g, '')
+    const keys = generateBatchSignedKeys(tier, batchCount.value)
+    entries.push({
+      name: `0${idx + 1}_${cleanLabel}_${meta.prefix}_${keys.length}个.txt`,
+      data: encoder.encode(keys.join('\n') + '\n')
+    })
+    batchLogs.value = appendAdminBatchLog({
+      id: `batch_${Date.now()}_${tier}`,
+      createdAt: Date.now(),
+      tier,
+      count: keys.length,
+      note: batchNote.value.trim() || `4档全套-${cleanLabel}`,
+      keys,
+      syncedCloud: false
+    })
+  })
+
+  const zipBlob = buildZipBlob(entries)
+  triggerBlobDownload(zipBlob, `予玥拼好豆_4档分开卡密_各${batchCount.value}个_${dateStr}.zip`)
+  store.showToast(
+    `已打包下载 4 档独立卡密（1天/3天/7天/30天各 ${batchCount.value} 个，解压即4个独立 .txt）`,
+    'success'
+  )
 }
 
 function handleCheckKey() {
@@ -265,28 +302,36 @@ function formatBatchDate(ts: number): string {
               @click="handleGenerateBatch"
             >
               <AppIcon name="sparkle" :size="14" />
-              {{ isSyncingCloud ? '生成并同步云端中...' : `一键生成 ${batchCount} 个 ${TIER_MAP[selectedTier].label}` }}
+              {{ isSyncingCloud ? '生成并同步云端中...' : `生成 ${batchCount} 个 ${TIER_MAP[selectedTier].label}` }}
             </button>
             <button
-              v-if="generatedKeys.length > 0"
               class="studio-btn sage"
-              @click="copyKeysText(generatedKeys)"
+              :disabled="isSyncingCloud"
+              title="一次生成 1天日卡 / 3天体验卡 / 7天周卡 / 30天月卡 共 4 个独立 .txt 文件打包为 ZIP"
+              @click="handleDownloadAll4TiersZip"
             >
-              复制全部（自动发货格式）
+              <AppIcon name="download" :size="14" /> 一键打包 4 档全套 (.zip)
             </button>
             <button
               v-if="generatedKeys.length > 0"
               class="studio-btn"
-              @click="downloadKeysTxt(generatedKeys, selectedTier)"
+              @click="copyKeysText(generatedKeys)"
             >
-              <AppIcon name="download" :size="14" /> 导出 .txt
+              复制当前 {{ TIER_MAP[generatedTier].label }}
+            </button>
+            <button
+              v-if="generatedKeys.length > 0"
+              class="studio-btn"
+              @click="downloadKeysTxt(generatedKeys, generatedTier)"
+            >
+              <AppIcon name="download" :size="14" /> 导出 {{ TIER_MAP[generatedTier].label }} .txt
             </button>
           </div>
 
           <div v-if="generatedKeys.length > 0" class="keys-output-wrap">
             <div class="keys-output-head mono">
               <span>已生成 {{ generatedKeys.length }} 条（一行一码，首次激活起算有效期）</span>
-              <span>{{ TIER_MAP[selectedTier].label }}</span>
+              <span>{{ TIER_MAP[generatedTier].label }} · {{ TIER_MAP[generatedTier].prefix }}</span>
             </div>
             <textarea
               class="studio-input keys-textarea mono"

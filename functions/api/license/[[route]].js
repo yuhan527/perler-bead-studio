@@ -115,11 +115,11 @@ export async function onRequest(context) {
     })
   }
 
-  // 2) Admin Endpoints (protected by ADMIN_PASSCODE)
+  // 2) Admin Endpoints (protected by ADMIN_PASSCODE env var — never fallback to a public password)
   const adminHeader = request.headers.get('X-Admin-Passcode') || ''
-  const expectedPass = env.ADMIN_PASSCODE || 'pb2026admin'
-  if (adminHeader !== expectedPass) {
-    return json({ ok: false, message: '管理员口令校验失败' }, 401)
+  const expectedPass = (env.ADMIN_PASSCODE || '').trim()
+  if (!expectedPass || adminHeader !== expectedPass) {
+    return json({ ok: false, message: '管理员口令未配置或校验失败' }, 401)
   }
 
   if (subpath === 'admin/batch') {

@@ -9,7 +9,9 @@
 ### 店主如何进入 `#admin` 生码管理台？
 - **方式 1**：在网址末尾加上 `#admin`（例如 `https://你的网址/#admin`）；
 - **方式 2（手机推荐）**：快速连点页面左上角品牌圆点图标 **7 下**；
-- 默认管理员口令为 `pb2026admin`（强烈建议在 AWS Amplify / EdgeOne Pages 环境变量里添加 `VITE_ADMIN_PASSCODE` 改成你自己的密码，顺手再设置一个自己的 `VITE_LICENSE_SALT` 随机字符串作为专属签名密钥！）。
+- **上线前必做安全配置**：在 AWS Amplify / EdgeOne Pages 环境变量里设置你自己的私密密码与签名密钥（不要写在 GitHub 代码里！）：
+  - `VITE_ADMIN_PASSCODE`：你自己的管理台密码；
+  - `VITE_LICENSE_SALT`：一串只有你知道的随机字母数字（专属卡密签名密钥）。
 
 ---
 

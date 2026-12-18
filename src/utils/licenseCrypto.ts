@@ -108,9 +108,11 @@ function getSigningSecret(): string {
   return DEFAULT_MASK.map((c, idx) => String.fromCharCode(c ^ ((idx % 3) === 0 ? 0 : 0))).join('') + '#studio-pro'
 }
 
-// Default admin passcode hash = sha256Hex('pb2026admin:studio-admin-v1')
-// Owner can override via VITE_ADMIN_PASSCODE environment variable.
+// Fallback one-way SHA-256 digest when VITE_ADMIN_PASSCODE env var is not set.
+// Production deployments should always set VITE_ADMIN_PASSCODE & VITE_LICENSE_SALT in host env vars!
 const DEFAULT_ADMIN_PASSCODE_SALT = ':studio-admin-v1'
+const DEFAULT_ADMIN_PASSCODE_HASH =
+  '7700ec420f939c1a00b498f9174b85e22434f71695d3920dd4f21757dbaad89b'
 
 const K256 = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -380,7 +382,5 @@ export function verifyAdminPasscode(input: string): boolean {
   if (envCode && envCode.trim().length > 0) {
     return trimmed === envCode.trim()
   }
-  // Compare against hashed default passcode ('pb2026admin')
-  const expectedHash = sha256Hex(`pb2026admin${DEFAULT_ADMIN_PASSCODE_SALT}`)
-  return sha256Hex(`${trimmed}${DEFAULT_ADMIN_PASSCODE_SALT}`) === expectedHash
+  return sha256Hex(`${trimmed}${DEFAULT_ADMIN_PASSCODE_SALT}`) === DEFAULT_ADMIN_PASSCODE_HASH
 }
