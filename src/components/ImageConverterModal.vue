@@ -14,7 +14,13 @@ import {
   type ConversionResult
 } from '../utils/imageConverter'
 import { floodFillBFS } from '../utils/drawingAlgorithms'
-import { drawWatermarkOnRect, exportFullBlueprintPng } from '../utils/blueprintExporter'
+import {
+  drawWatermarkOnRect,
+  exportCleanDeliveryPng,
+  exportClientPreviewPng,
+  exportFullBlueprintPng
+} from '../utils/blueprintExporter'
+import { exportXianyuTriptychPng } from '../utils/collageExporter'
 import AppIcon from './AppIcon.vue'
 
 const emit = defineEmits<{
@@ -108,7 +114,78 @@ function fitAspectToMax(maxEdge = 156) {
  * dominant-color block pooling (zero muddy anti-aliased edge colors) +
  * similar-color consolidation + automatic isolated-noise cleanup + zero dithering.
  */
+type ScenePresetId = 'charm' | 'pet' | 'photo' | null
+const activeScenePreset = ref<ScenePresetId>(null)
+
+function applySceneCharmPreset() {
+  // Toggle 40x40 <-> 29x29 if already on charm preset so user gets both keychain sizes in 1 tap!
+  const nextSize = activeScenePreset.value === 'charm' && opts.targetWidth === 40 ? 29 : 40
+  activeScenePreset.value = 'charm'
+  opts.targetWidth = nextSize
+  opts.targetHeight = nextSize
+  opts.fitMode = 'contain'
+  opts.cartoonMode = true
+  opts.pixelArtMode = false
+  opts.outlineWeight = 'normal'
+  opts.colorMergeDeltaE = 7
+  opts.useColorLimit = true
+  opts.maxColors = 14
+  opts.sharpen = 0
+  opts.contrast = 0
+  opts.saturation = 0
+  opts.dithering = false
+  opts.removeBg = true
+  opts.bgEdgeOnly = true
+  opts.defringeEdge = true
+  opts.autoTrimMargin = true
+  store.showToast(
+    `已套用「卡通小挂件」预设（${nextSize}×${nextSize} · ≤14色 · 去白边，再点可切 ${nextSize === 40 ? '29×29' : '40×40'}）`,
+    'success'
+  )
+}
+
+function applyScenePetAvatarPreset() {
+  activeScenePreset.value = 'pet'
+  opts.targetWidth = 52
+  opts.targetHeight = 52
+  opts.fitMode = 'contain'
+  opts.cartoonMode = true
+  opts.pixelArtMode = false
+  opts.outlineWeight = 'thin'
+  opts.colorMergeDeltaE = 4
+  opts.useColorLimit = true
+  opts.maxColors = 22
+  opts.sharpen = 22
+  opts.contrast = 4
+  opts.saturation = 5
+  opts.dithering = false
+  opts.removeBg = true
+  opts.bgEdgeOnly = true
+  opts.defringeEdge = true
+  opts.autoTrimMargin = true
+  store.showToast('已套用「宠物/Q版头像」预设（52×52 单大板 · 22色 · 适度锐化）', 'success')
+}
+
+function applyScenePhotoGiantPreset() {
+  activeScenePreset.value = 'photo'
+  opts.targetWidth = 104
+  opts.targetHeight = 104
+  opts.fitMode = 'contain'
+  opts.cartoonMode = false
+  opts.pixelArtMode = false
+  opts.colorMergeDeltaE = 2
+  opts.useColorLimit = true
+  opts.maxColors = 35
+  opts.sharpen = 22
+  opts.contrast = 6
+  opts.saturation = 8
+  opts.dithering = true
+  opts.ditherStrength = 32
+  store.showToast('已套用「真人照片/巨幅」预设（104×104 四拼 · 35色 · 轻微柔和抖动）', 'success')
+}
+
 function applyCartoonFlatPreset() {
+  activeScenePreset.value = null
   opts.cartoonMode = true
   opts.pixelArtMode = false
   opts.outlineWeight = 'normal'
@@ -543,25 +620,57 @@ function resetColorAdjust() {
 
 const isExportingDirect = ref(false)
 
-async function handleDirectExportPng(forceMirrorH = false) {
+async function handleDirectExportPng(
+  mode: 'normal' | 'mirror' | 'preview' | 'clean' | 'triptych' = 'normal'
+) {
   if (!lastResult.value) return
   isExportingDirect.value = true
   try {
-    const res = await exportFullBlueprintPng({
+    const kit =
+      opts.paletteSeries === store.paletteSeries.value ? store.paletteKit.value : opts.paletteSeries
+    const baseCfg = {
       title: store.title.value,
       width: lastResult.value.width,
       height: lastResult.value.height,
       grid: lastResult.value.grid,
       paletteSeries: opts.paletteSeries,
-      paletteKit: opts.paletteSeries === store.paletteSeries.value ? store.paletteKit.value : opts.paletteSeries,
+      paletteKit: kit,
       brandSystem: store.brandSystem.value,
       renderStyle: store.viewOptions.renderStyle,
       showCodes: true,
       pegboardSize: store.viewOptions.pegboardSize,
       showPegboardLines: false,
       watermark: { ...store.watermark },
-      mirrorH: forceMirrorH
-    })
+      mirrorH: mode === 'mirror'
+    }
+
+    let res
+    let toastMsg = ''
+    if (mode === 'preview') {
+      res = await exportClientPreviewPng(baseCfg)
+      toastMsg = '已生成「防白嫖客户预览图」（隐色号 + 高浓水印，长按即可发闲鱼）'
+    } else if (mode === 'clean') {
+      res = await exportCleanDeliveryPng(baseCfg)
+      toastMsg = '已生成「付费交付无水印图」（已自动去水印 + 完整高清色号）'
+    } else if (mode === 'triptych') {
+      res = await exportXianyuTriptychPng({
+        title: store.title.value,
+        width: lastResult.value.width,
+        height: lastResult.value.height,
+        grid: lastResult.value.grid,
+        brandSystem: store.brandSystem.value,
+        creatorTag: store.watermark.text || '予玥·小红书',
+        sourceImage: loadedImage.value
+      })
+      toastMsg = '已生成「闲鱼三联对比主图」（原图 + 真实烫豆 + 色号特写）'
+    } else {
+      res = await exportFullBlueprintPng(baseCfg)
+      toastMsg =
+        mode === 'mirror'
+          ? '已生成镜像版超清图纸（支持长按保存）'
+          : '已生成普通版超清图纸（支持长按保存）'
+    }
+
     store.openExportPreview({
       blob: res.blob,
       filename: res.filename,
@@ -569,12 +678,7 @@ async function handleDirectExportPng(forceMirrorH = false) {
       width: res.width,
       height: res.height
     })
-    store.showToast(
-      forceMirrorH
-        ? '已生成镜像版超清图纸（支持长按保存）'
-        : '已生成普通版超清图纸（支持长按保存）',
-      'success'
-    )
+    store.showToast(toastMsg, 'success')
     void store.saveSnapshotToHistory({
       title: store.title.value,
       width: lastResult.value.width,
@@ -628,6 +732,40 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="modal-body">
+        <!-- 3 One-Click Commercial Scene Presets (Fast 10s Order Fulfillment!) -->
+        <div v-if="sourceUrl" class="scene-preset-bar">
+          <span class="scene-label">⚡ 一键场景预设</span>
+          <div class="scene-pills">
+            <button
+              class="scene-pill"
+              :class="{ active: activeScenePreset === 'charm' }"
+              title="40×40 / 29×29 小挂件 + 卡通纯色 + 关抖动 + ≤14色 + 自动去白边"
+              @click="applySceneCharmPreset"
+            >
+              <strong>卡通小挂件</strong>
+              <span class="mono">40/29格 · ≤14色</span>
+            </button>
+            <button
+              class="scene-pill"
+              :class="{ active: activeScenePreset === 'pet' }"
+              title="52×52 单大板 + 适度锐化 + 控 22 色，宠物/Q版头像最稳"
+              @click="applyScenePetAvatarPreset"
+            >
+              <strong>宠物/Q版头像</strong>
+              <span class="mono">52格 · 22色</span>
+            </button>
+            <button
+              class="scene-pill"
+              :class="{ active: activeScenePreset === 'photo' }"
+              title="104×104 四拼 + 轻微柔和抖动 + 控 35 色，适合真人照片与巨幅定制"
+              @click="applyScenePhotoGiantPreset"
+            >
+              <strong>真人照片/巨幅</strong>
+              <span class="mono">104格 · 35色</span>
+            </button>
+          </div>
+        </div>
+
         <!-- Quick Clarity Bar (Always visible above preview, even on compact windows) -->
         <div v-if="sourceUrl" class="quick-hd-bar">
           <div class="quick-title-row">
@@ -1123,30 +1261,46 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="modal-footer">
-        <span class="footer-tip">提示：觉得脸部不够清楚时，可调大「局部放大」聚焦主体或选用 156/208 格。</span>
+      <div class="modal-footer converter-footer">
         <button class="studio-btn" @click="emit('close')">取消</button>
+        <button
+          class="studio-btn preview-shield-btn"
+          :disabled="!lastResult || isExportingDirect"
+          title="闲鱼防白嫖：导出真实烫豆预览图（隐藏所有色号 + 高浓度防盗水印），发给客户确认效果"
+          @click="handleDirectExportPng('preview')"
+        >
+          客户预览图
+        </button>
         <button
           class="studio-btn sage"
           :disabled="!lastResult || isExportingDirect"
-          @click="handleDirectExportPng(false)"
+          title="闲鱼/付费交付：自动关掉水印，导出高清完整带色号原图"
+          @click="handleDirectExportPng('clean')"
         >
-          <AppIcon name="download" :size="14" /> 导出普通图
+          无水印交付
         </button>
         <button
           class="studio-btn"
           :disabled="!lastResult || isExportingDirect"
-          title="在当前预览基础上直接导出左右镜像版 PNG"
-          @click="handleDirectExportPng(true)"
+          title="一键拼「原图 + 真实烫豆 + 清晰色号特写」闲鱼三联展示主图"
+          @click="handleDirectExportPng('triptych')"
         >
-          <AppIcon name="flip-h" :size="14" /> 导出镜像图
+          闲鱼三联图
+        </button>
+        <button
+          class="studio-btn"
+          :disabled="!lastResult || isExportingDirect"
+          title="带当前水印直接导出普通版 PNG（适合发小红书）"
+          @click="handleDirectExportPng('normal')"
+        >
+          <AppIcon name="download" :size="14" /> 导出带水印图
         </button>
         <button
           class="studio-btn primary"
           :disabled="!lastResult"
           @click="handleApplyToCanvas"
         >
-          导入到工作台画布
+          导入画布精修
         </button>
       </div>
     </div>
@@ -1182,6 +1336,116 @@ onBeforeUnmount(() => {
 <style scoped>
 .converter-modal {
   width: 1040px;
+}
+
+.scene-preset-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  border-radius: 12px;
+  background: var(--bg-card-soft);
+  border: 1.5px solid var(--border-subtle);
+}
+
+.scene-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.scene-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  flex: 1;
+}
+
+.scene-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 12px;
+  transition: all 0.14s ease;
+}
+
+.scene-pill span {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.scene-pill:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.scene-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.scene-pill.active span {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.preview-shield-btn {
+  background: rgba(217, 111, 73, 0.12);
+  border-color: rgba(217, 111, 73, 0.48);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.preview-shield-btn:hover {
+  background: rgba(217, 111, 73, 0.2);
+}
+
+.converter-footer {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
+@media (max-width: 680px) {
+  .scene-pills {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+    width: 100%;
+  }
+
+  .scene-pill {
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    padding: 6px 4px;
+    font-size: 11px;
+  }
+
+  .scene-pill span {
+    font-size: 9.5px;
+  }
+
+  .converter-footer {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .converter-footer .studio-btn {
+    width: 100%;
+    padding: 0 6px;
+    font-size: 11.5px;
+    justify-content: center;
+  }
 }
 
 .quick-hd-bar {

@@ -5,11 +5,14 @@ import { useStudioStore } from '../composables/useStudioStore'
 import {
   computeTileSpecs,
   exportAllTilesAsZip,
+  exportCleanDeliveryPng,
+  exportClientPreviewPng,
   exportFullBlueprintPng,
   exportPurePixelPng,
   exportSingleTilePng,
   type BlueprintExportConfig
 } from '../utils/blueprintExporter'
+import { exportXianyuTriptychPng } from '../utils/collageExporter'
 import AppIcon from './AppIcon.vue'
 
 const emit = defineEmits<{
@@ -51,6 +54,81 @@ function buildConfig(): BlueprintExportConfig {
     watermark: { ...store.watermark },
     mirrorH: exportMirrorH.value,
     mirrorV: exportMirrorV.value
+  }
+}
+
+async function handleClientPreviewExport() {
+  isBusy.value = true
+  try {
+    const res = await exportClientPreviewPng(buildConfig())
+    store.openExportPreview({
+      blob: res.blob,
+      filename: res.filename,
+      title: `${store.title.value}（客户预览图）`,
+      width: res.width,
+      height: res.height
+    })
+    store.showToast('已生成「防白嫖客户预览图」（隐色号 + 烫豆模拟 + 高浓水印）', 'success')
+  } catch (err) {
+    store.showToast(err instanceof Error ? err.message : '客户预览图导出失败', 'warning')
+  } finally {
+    isBusy.value = false
+  }
+}
+
+async function handleCleanDeliveryExport() {
+  isBusy.value = true
+  try {
+    const res = await exportCleanDeliveryPng(buildConfig())
+    store.openExportPreview({
+      blob: res.blob,
+      filename: res.filename,
+      title: `${store.title.value}（无水印交付版）`,
+      width: res.width,
+      height: res.height
+    })
+    store.showToast('已生成「付费交付无水印图」（已自动去除水印）', 'success')
+    void store.saveCurrentToHistory('auto-export', true)
+  } catch (err) {
+    store.showToast(err instanceof Error ? err.message : '交付图导出失败', 'warning')
+  } finally {
+    isBusy.value = false
+  }
+}
+
+async function handleXianyuTriptychExport() {
+  isBusy.value = true
+  try {
+    let refImg: HTMLImageElement | null = null
+    if (store.referenceImageUrl.value) {
+      refImg = await new Promise<HTMLImageElement | null>((resolve) => {
+        const img = new Image()
+        img.onload = () => resolve(img)
+        img.onerror = () => resolve(null)
+        img.src = store.referenceImageUrl.value!
+      })
+    }
+    const res = await exportXianyuTriptychPng({
+      title: store.title.value,
+      width: store.width.value,
+      height: store.height.value,
+      grid: store.grid.value,
+      brandSystem: store.brandSystem.value,
+      creatorTag: store.watermark.text || '予玥·小红书',
+      sourceImage: refImg
+    })
+    store.openExportPreview({
+      blob: res.blob,
+      filename: res.filename,
+      title: `${store.title.value}（闲鱼展示主图）`,
+      width: res.width,
+      height: res.height
+    })
+    store.showToast('已生成闲鱼展示主图（支持长按直接保存）', 'success')
+  } catch (err) {
+    store.showToast(err instanceof Error ? err.message : '三联展示图导出失败', 'warning')
+  } finally {
+    isBusy.value = false
   }
 }
 
@@ -303,6 +381,43 @@ async function handlePurePixelExport() {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+
+        <!-- Card 0: Xianyu Order Fulfillment Quick Card -->
+        <div class="export-card xianyu-card">
+          <div class="export-card-head">
+            <div>
+              <h4>
+                🔥 闲鱼接单专属出图（防白嫖确认 + 一键无水印交付）
+              </h4>
+              <p>
+                <strong>接单两步走：</strong>先发「客户预览图」（真实烫豆 + 隐藏全部色号与色号表 + 高浓度斜铺水印，防白嫖退款）；客户确认满意后再点「交付无水印图」（自动关掉 <code>予玥·小红书</code> 水印，发给付费买家更体面，且不会改动你平时发小红书的水印设置）。
+              </p>
+            </div>
+          </div>
+          <div class="xianyu-actions">
+            <button
+              class="studio-btn primary"
+              :disabled="isBusy"
+              @click="handleClientPreviewExport"
+            >
+              <AppIcon name="sparkle" :size="14" /> 导出客户预览图（防白嫖）
+            </button>
+            <button
+              class="studio-btn sage"
+              :disabled="isBusy"
+              @click="handleCleanDeliveryExport"
+            >
+              <AppIcon name="download" :size="14" /> 导出交付无水印图
+            </button>
+            <button
+              class="studio-btn"
+              :disabled="isBusy"
+              @click="handleXianyuTriptychExport"
+            >
+              <AppIcon name="image" :size="14" /> 拼闲鱼三联展示主图
+            </button>
           </div>
         </div>
 
@@ -567,6 +682,24 @@ async function handlePurePixelExport() {
 
 .export-card:last-child {
   margin-bottom: 0;
+}
+
+.xianyu-card {
+  border: 1.5px solid var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-card-soft));
+}
+
+.xianyu-actions {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.xianyu-actions .studio-btn {
+  flex: 1;
+  min-width: 170px;
+  justify-content: center;
 }
 
 .export-card-head {

@@ -1583,6 +1583,14 @@ onBeforeUnmount(() => {
         <button class="hud-btn" title="放大" @click="zoomIn">
           <AppIcon name="zoom-in" :size="14" />
         </button>
+        <button
+          class="hud-btn"
+          :class="{ active: store.focusRow.value !== null }"
+          title="一键开关「逐行摆豆高亮尺」防串行（键盘 ↑ ↓ 切行）"
+          @click="store.setFocusRow(store.focusRow.value === null ? 0 : null)"
+        >
+          逐行尺
+        </button>
         <button class="hud-btn fit" title="居中适配屏幕" @click="fitToScreen">
           <AppIcon name="fit" :size="14" /> 适配
         </button>
@@ -1759,6 +1767,12 @@ onBeforeUnmount(() => {
 
 .hud-btn:hover {
   background: var(--bg-hover);
+}
+
+.hud-btn.active {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
 }
 
 .hud-btn.fit {

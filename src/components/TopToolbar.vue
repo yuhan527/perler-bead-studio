@@ -6,6 +6,8 @@ import { BRAND_SYSTEMS } from '../data/brandMapping'
 import { useStudioStore } from '../composables/useStudioStore'
 import { buildProjectJson, parseProjectJson } from '../utils/projectStorage'
 import {
+  exportCleanDeliveryPng,
+  exportClientPreviewPng,
   exportFullBlueprintPng,
   sanitizeFilename,
   triggerBlobDownload
@@ -23,11 +25,11 @@ const store = useStudioStore()
 const jsonInputRef = ref<HTMLInputElement | null>(null)
 const isDirectExporting = ref(false)
 
-async function handleQuickDirectExport(mirrorH = false) {
+async function handleQuickDirectExport(mode: 'normal' | 'mirror' | 'preview' | 'clean' = 'normal') {
   if (isDirectExporting.value) return
   isDirectExporting.value = true
   try {
-    const res = await exportFullBlueprintPng({
+    const cfg = {
       title: store.title.value,
       width: store.width.value,
       height: store.height.value,
@@ -40,8 +42,14 @@ async function handleQuickDirectExport(mirrorH = false) {
       pegboardSize: store.viewOptions.pegboardSize,
       showPegboardLines: false,
       watermark: { ...store.watermark },
-      mirrorH
-    })
+      mirrorH: mode === 'mirror'
+    }
+    const res =
+      mode === 'preview'
+        ? await exportClientPreviewPng(cfg)
+        : mode === 'clean'
+        ? await exportCleanDeliveryPng(cfg)
+        : await exportFullBlueprintPng(cfg)
     store.openExportPreview({
       blob: res.blob,
       filename: res.filename,
@@ -50,12 +58,18 @@ async function handleQuickDirectExport(mirrorH = false) {
       height: res.height
     })
     store.showToast(
-      mirrorH
+      mode === 'preview'
+        ? '已生成「防白嫖客户预览图」（隐色号 + 高浓水印）'
+        : mode === 'clean'
+        ? '已生成「付费交付无水印图」（已自动去水印）'
+        : mode === 'mirror'
         ? '已生成左右镜像版超清图纸（支持长按保存）'
         : '已生成普通版超清图纸（支持长按保存）',
       'success'
     )
-    void store.saveCurrentToHistory('auto-export', true)
+    if (mode !== 'preview') {
+      void store.saveCurrentToHistory('auto-export', true)
+    }
   } catch (err) {
     store.showToast(err instanceof Error ? err.message : '整图导出失败', 'warning')
   } finally {
@@ -173,30 +187,39 @@ async function onJsonFileSelected(e: Event) {
       <button
         class="studio-btn primary"
         :disabled="isDirectExporting"
-        title="不分板，一键直接下载普通版超清完整拼豆图纸 PNG"
-        @click="handleQuickDirectExport(false)"
+        title="闲鱼防白嫖：一键导出真实烫豆预览图（隐藏色号 + 高浓防盗水印）发客户确认"
+        @click="handleQuickDirectExport('preview')"
       >
-        <AppIcon name="download" :size="15" />
-        <span>直出普通图</span>
+        <AppIcon name="sparkle" :size="14" />
+        <span>客户预览</span>
       </button>
 
       <button
         class="studio-btn"
         :disabled="isDirectExporting"
-        title="不分板，一键直接下载左右镜像版超清完整拼豆图纸 PNG（不改动原画布）"
-        @click="handleQuickDirectExport(true)"
+        title="付费交付：自动关掉水印，一键导出高清无水印完整带色号图纸"
+        @click="handleQuickDirectExport('clean')"
       >
-        <AppIcon name="flip-h" :size="14" />
-        <span>直出镜像图</span>
+        <AppIcon name="download" :size="14" />
+        <span>无水印交付</span>
       </button>
 
       <button
         class="studio-btn"
-        title="打开导出中心：支持普通/镜像、水印设置、分板打包 ZIP 或纯像素 PNG"
+        :disabled="isDirectExporting"
+        title="带当前小红书水印直接导出普通版超清完整图纸 PNG"
+        @click="handleQuickDirectExport('normal')"
+      >
+        <span>小红书图</span>
+      </button>
+
+      <button
+        class="studio-btn"
+        title="打开导出中心：支持镜像、闲鱼三联主图、水印设置、分板打包 ZIP 或纯像素 PNG"
         @click="emit('open-export')"
       >
         <AppIcon name="layers" :size="14" />
-        <span>更多/分板导出</span>
+        <span>分板/更多</span>
       </button>
 
       <div class="divider" />

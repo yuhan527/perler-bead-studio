@@ -78,7 +78,8 @@ export function drawWatermarkOnRect(
   rectY: number,
   rectW: number,
   rectH: number,
-  watermark?: WatermarkOptions
+  watermark?: WatermarkOptions,
+  denseMode = false
 ): void {
   if (!watermark || !watermark.enabled) return
   const text = watermark.text.trim()
@@ -128,10 +129,10 @@ export function drawWatermarkOnRect(
     ctx.strokeText(text, 0, 0)
     ctx.fillText(text, 0, 0)
   } else {
-    // Balanced airy staggered diagonal anti-theft pattern (spaced cleanly without crowding beads or codes)
+    // Balanced airy staggered diagonal anti-theft pattern (or denser protective shield for client previews)
     const measured = Math.max(fontSize * 2.4, ctx.measureText(text).width)
-    const stepX = Math.round(measured + fontSize * 3.8)
-    const stepY = Math.round(fontSize * 4.8)
+    const stepX = Math.round(measured + fontSize * (denseMode ? 1.5 : 3.8))
+    const stepY = Math.round(fontSize * (denseMode ? 2.4 : 4.8))
     const diag = Math.hypot(rectW, rectH)
 
     ctx.translate(rectX + rectW / 2, rectY + rectH / 2)
@@ -365,6 +366,9 @@ interface SubRegionRenderParams {
   overlapCol?: number
   overlapRow?: number
   isTile: boolean
+  hideBomLegend?: boolean
+  cleanDeliveryFooter?: boolean
+  denseWatermark?: boolean
 }
 
 function collectRegionBom(
@@ -458,8 +462,11 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
   const legendRowH = 40
   const legendRows = Math.max(1, Math.ceil(bomItems.length / legendCols))
   const legendHeaderH = 46
-  const legendSectionH =
-    bomItems.length > 0 ? legendHeaderH + legendRows * (legendRowH + legendGap) + 22 : 80
+  const legendSectionH = params.hideBomLegend
+    ? 86
+    : bomItems.length > 0
+    ? legendHeaderH + legendRows * (legendRowH + legendGap) + 22
+    : 80
   const footerH = 44
 
   const gridTop = headerHeight + 24 + rulerSize
@@ -733,9 +740,17 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
   ctx.strokeRect(gridLeft, gridTop, gridPixelW, gridPixelH)
 
   // 6.5 Optional Watermark Overlay over the blueprint grid
-  drawWatermarkOnRect(ctx, gridLeft, gridTop, gridPixelW, gridPixelH, params.watermark)
+  drawWatermarkOnRect(
+    ctx,
+    gridLeft,
+    gridTop,
+    gridPixelW,
+    gridPixelH,
+    params.watermark,
+    Boolean(params.denseWatermark)
+  )
 
-  // 7. Bottom Compact Code-Only BOM Legend Table (Color Swatch + Code + Count, no color names)
+  // 7. Bottom Compact Code-Only BOM Legend Table (or Protected Preview Notice when hideBomLegend is true)
   const legendTop = gridTop + gridPixelH + rulerSize + 32
   ctx.fillStyle = '#FFFDF9'
   ctx.fillRect(marginX, legendTop, contentW, legendSectionH)
@@ -743,79 +758,106 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
   ctx.lineWidth = 1.5
   ctx.strokeRect(marginX, legendTop, contentW, legendSectionH)
 
-  ctx.fillStyle = '#2E251F'
-  ctx.font = '700 18px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif'
-  ctx.textAlign = 'left'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(
-    params.isTile
-      ? `本分块色号统计（共 ${bomItems.length} 色 · ${totalBeads} 颗，含接缝参考行/列）`
-      : `色号用量统计（共 ${bomItems.length} 色 · 总计 ${totalBeads} 颗）`,
-    marginX + 20,
-    legendTop + 26
-  )
-
-  if (bomItems.length === 0) {
-    ctx.fillStyle = '#8A7E74'
-    ctx.font = '400 15px "PingFang SC", "Microsoft YaHei", sans-serif'
-    ctx.fillText('当前图纸区域暂无拼豆像素。', marginX + 20, legendTop + 56)
+  if (params.hideBomLegend) {
+    ctx.fillStyle = '#C85A34'
+    ctx.font = '700 18px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(
+      `客户效果确认预览图 · 共 ${bomItems.length} 种色号 / 总计 ${totalBeads} 颗豆`,
+      marginX + contentW / 2,
+      legendTop + 30
+    )
+    ctx.fillStyle = '#7E7065'
+    ctx.font = '500 14px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif'
+    ctx.fillText(
+      '本图仅作构图与配色效果确认（已隐藏格内色号与色号表），确认满意后发送高清无水印完整图纸',
+      marginX + contentW / 2,
+      legendTop + 60
+    )
   } else {
-    const startY = legendTop + legendHeaderH + 4
-    for (let i = 0; i < bomItems.length; i++) {
-      const item = bomItems[i]
-      const colIdx = i % legendCols
-      const rowIdx = Math.floor(i / legendCols)
-      const cardX = marginX + 16 + colIdx * (legendCardW + legendGap)
-      const cardY = startY + rowIdx * (legendRowH + legendGap)
+    ctx.fillStyle = '#2E251F'
+    ctx.font = '700 18px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif'
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(
+      params.isTile
+        ? `本分块色号统计（共 ${bomItems.length} 色 · ${totalBeads} 颗，含接缝参考行/列）`
+        : `色号用量统计（共 ${bomItems.length} 色 · 总计 ${totalBeads} 颗）`,
+      marginX + 20,
+      legendTop + 26
+    )
 
-      // Compact Card background
-      ctx.fillStyle = '#FAF6F0'
-      ctx.fillRect(cardX, cardY, legendCardW, legendRowH)
-      ctx.strokeStyle = '#E4D9CA'
-      ctx.lineWidth = 1
-      ctx.strokeRect(cardX, cardY, legendCardW, legendRowH)
+    if (bomItems.length === 0) {
+      ctx.fillStyle = '#8A7E74'
+      ctx.font = '400 15px "PingFang SC", "Microsoft YaHei", sans-serif'
+      ctx.fillText('当前图纸区域暂无拼豆像素。', marginX + 20, legendTop + 56)
+    } else {
+      const startY = legendTop + legendHeaderH + 4
+      for (let i = 0; i < bomItems.length; i++) {
+        const item = bomItems[i]
+        const colIdx = i % legendCols
+        const rowIdx = Math.floor(i / legendCols)
+        const cardX = marginX + 16 + colIdx * (legendCardW + legendGap)
+        const cardY = startY + rowIdx * (legendRowH + legendGap)
 
-      // Color swatch box
-      const sw = 26
-      const sh = 26
-      const sx = cardX + 7
-      const sy = cardY + (legendRowH - sh) / 2
-      if (item.color.effectType === '透明') {
-        drawTransparentBeadSheen(ctx, sx, sy, sw)
-      } else {
-        ctx.fillStyle = item.color.hex
-        ctx.fillRect(sx, sy, sw, sh)
+        // Compact Card background
+        ctx.fillStyle = '#FAF6F0'
+        ctx.fillRect(cardX, cardY, legendCardW, legendRowH)
+        ctx.strokeStyle = '#E4D9CA'
+        ctx.lineWidth = 1
+        ctx.strokeRect(cardX, cardY, legendCardW, legendRowH)
+
+        // Color swatch box
+        const sw = 26
+        const sh = 26
+        const sx = cardX + 7
+        const sy = cardY + (legendRowH - sh) / 2
+        if (item.color.effectType === '透明') {
+          drawTransparentBeadSheen(ctx, sx, sy, sw)
+        } else {
+          ctx.fillStyle = item.color.hex
+          ctx.fillRect(sx, sy, sw, sh)
+        }
+        ctx.strokeStyle = 'rgba(0,0,0,0.22)'
+        ctx.strokeRect(sx, sy, sw, sh)
+
+        // Bold Bead Code only (no Chinese color name or hex clutter)
+        const displayCode = formatBrandCode(item.color.code, brand)
+        ctx.textAlign = 'left'
+        ctx.textBaseline = 'middle'
+        ctx.fillStyle = '#2B221C'
+        ctx.font = '800 15px "JetBrains Mono", "Consolas", "Segoe UI", sans-serif'
+        ctx.fillText(displayCode, sx + sw + 9, cardY + legendRowH / 2 + 0.5)
+
+        // Exact Count on right
+        ctx.textAlign = 'right'
+        ctx.fillStyle = '#C85A34'
+        ctx.font = '700 14px "JetBrains Mono", "Consolas", sans-serif'
+        ctx.fillText(`×${item.count}`, cardX + legendCardW - 9, cardY + legendRowH / 2 + 0.5)
       }
-      ctx.strokeStyle = 'rgba(0,0,0,0.22)'
-      ctx.strokeRect(sx, sy, sw, sh)
-
-      // Bold Bead Code only (no Chinese color name or hex clutter)
-      const displayCode = formatBrandCode(item.color.code, brand)
-      ctx.textAlign = 'left'
-      ctx.textBaseline = 'middle'
-      ctx.fillStyle = '#2B221C'
-      ctx.font = '800 15px "JetBrains Mono", "Consolas", "Segoe UI", sans-serif'
-      ctx.fillText(displayCode, sx + sw + 9, cardY + legendRowH / 2 + 0.5)
-
-      // Exact Count on right
-      ctx.textAlign = 'right'
-      ctx.fillStyle = '#C85A34'
-      ctx.font = '700 14px "JetBrains Mono", "Consolas", sans-serif'
-      ctx.fillText(`×${item.count}`, cardX + legendCardW - 9, cardY + legendRowH / 2 + 0.5)
     }
   }
 
-  // Footer (Branded Creator Signature)
-  const creatorSig = params.watermark?.text?.trim() || '予玥·小红书'
+  // Footer (Clean Delivery vs Branded Creator Signature)
   ctx.fillStyle = '#85776A'
   ctx.font = '600 13px "PingFang SC", "Microsoft YaHei", sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(
-    `${creatorSig}  ·  原创拼豆图纸（仅限手工参考，禁止搬运商用）  ·  ${new Date().toLocaleDateString('zh-CN')}`,
-    canvasW / 2,
-    canvasH - 28
-  )
+  if (params.cleanDeliveryFooter) {
+    ctx.fillText(
+      `高清无水印完整交付图纸  ·  ${brand} ${kitLabel}色标准  ·  共 ${totalBeads} 颗 / ${bomItems.length} 色`,
+      canvasW / 2,
+      canvasH - 28
+    )
+  } else {
+    const creatorSig = params.watermark?.text?.trim() || '予玥·小红书'
+    ctx.fillText(
+      `${creatorSig}  ·  原创拼豆图纸（仅限手工参考，禁止搬运商用）  ·  ${new Date().toLocaleDateString('zh-CN')}`,
+      canvasW / 2,
+      canvasH - 28
+    )
+  }
 
   return canvas
 }
@@ -885,6 +927,112 @@ export async function exportFullBlueprintPng(
   const blob = await canvasToPngBlob(canvas)
   const safeName = sanitizeFilename(config.title)
   const filename = `${safeName}_${config.width}x${config.height}_${brand}${kitLabel}${mirrorSuffix}.png`
+  triggerBlobDownload(blob, filename)
+  return { blob, filename, width: canvas.width, height: canvas.height }
+}
+
+/**
+ * Exports an anti-free-rider Client Preview PNG (闲鱼防白嫖客户预览图):
+ * - Melted bead simulation (真实烫豆)
+ * - ZERO bead codes inside cells & ZERO bottom BOM color table (prevents free-riding!)
+ * - High-opacity dense diagonal protective watermark
+ */
+export async function exportClientPreviewPng(
+  config: BlueprintExportConfig
+): Promise<ExportedPngResult> {
+  const effectiveGrid = resolveExportGrid(
+    config.grid,
+    config.width,
+    config.height,
+    config.mirrorH,
+    config.mirrorV
+  )
+  const brand = config.brandSystem ?? 'MARD'
+  const baseTag = config.watermark?.text?.trim() || '予玥·小红书'
+  const previewWatermark: WatermarkOptions = {
+    enabled: true,
+    text: `${baseTag} · 效果预览 禁搬运`,
+    mode: 'tile',
+    opacity: 0.28,
+    size: 'md'
+  }
+
+  const canvas = renderBlueprintCanvas({
+    title: `${config.title}（客户效果预览图）`,
+    subtitle: '真实烫豆成品模拟预览 · 已隐藏色号，确认效果满意后发送高清无水印完整图纸',
+    fullWidth: config.width,
+    fullHeight: config.height,
+    grid: effectiveGrid,
+    paletteSeries: config.paletteSeries,
+    paletteKit: config.paletteKit,
+    brandSystem: brand,
+    renderStyle: 'bead',
+    showCodes: false,
+    pegboardSize: config.pegboardSize,
+    showPegboardLines: false,
+    watermark: previewWatermark,
+    colStart: 0,
+    colEnd: config.width - 1,
+    rowStart: 0,
+    rowEnd: config.height - 1,
+    isTile: false,
+    hideBomLegend: true,
+    denseWatermark: true
+  })
+
+  const blob = await canvasToPngBlob(canvas)
+  const safeName = sanitizeFilename(config.title)
+  const filename = `${safeName}_客户预览图_${config.width}x${config.height}.png`
+  triggerBlobDownload(blob, filename)
+  return { blob, filename, width: canvas.width, height: canvas.height }
+}
+
+/**
+ * Exports a Clean Watermark-Free Buyer Delivery PNG (闲鱼/定制交付无水印图):
+ * - Forces watermark OFF without altering user's saved Xiaohongshu watermark preferences
+ * - Crisp sharp bead codes + 4-sided coordinates + full bottom BOM legend
+ * - Clean buyer-friendly footer without creator anti-theft text
+ */
+export async function exportCleanDeliveryPng(
+  config: BlueprintExportConfig
+): Promise<ExportedPngResult> {
+  const effectiveGrid = resolveExportGrid(
+    config.grid,
+    config.width,
+    config.height,
+    config.mirrorH,
+    config.mirrorV
+  )
+  const mirrorTag = getMirrorLabel(config.mirrorH, config.mirrorV)
+  const mirrorSuffix = getMirrorSuffix(config.mirrorH, config.mirrorV)
+  const brand = config.brandSystem ?? 'MARD'
+  const kitLabel = config.paletteKit ?? config.paletteSeries
+
+  const canvas = renderBlueprintCanvas({
+    title: `${config.title}${config.mirrorH || config.mirrorV ? ' (镜像版)' : ''}`,
+    subtitle: `高清无水印完整制作图纸 · 含四边坐标尺、10格基准线与精确色号清单${mirrorTag}`,
+    fullWidth: config.width,
+    fullHeight: config.height,
+    grid: effectiveGrid,
+    paletteSeries: config.paletteSeries,
+    paletteKit: config.paletteKit,
+    brandSystem: brand,
+    renderStyle: config.renderStyle,
+    showCodes: true,
+    pegboardSize: config.pegboardSize,
+    showPegboardLines: config.showPegboardLines ?? false,
+    watermark: { enabled: false, text: '', mode: 'tile', opacity: 0, size: 'sm' },
+    colStart: 0,
+    colEnd: config.width - 1,
+    rowStart: 0,
+    rowEnd: config.height - 1,
+    isTile: false,
+    cleanDeliveryFooter: true
+  })
+
+  const blob = await canvasToPngBlob(canvas)
+  const safeName = sanitizeFilename(config.title)
+  const filename = `${safeName}_无水印交付_${config.width}x${config.height}_${brand}${kitLabel}${mirrorSuffix}.png`
   triggerBlobDownload(blob, filename)
   return { blob, filename, width: canvas.width, height: canvas.height }
 }

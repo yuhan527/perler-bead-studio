@@ -4,6 +4,7 @@ import type { SavedBlueprintRecord } from '../types/bead'
 import { useStudioStore } from '../composables/useStudioStore'
 import { buildLibraryBackupJson, parseLibraryBackupJson } from '../utils/historyDb'
 import { triggerBlobDownload } from '../utils/blueprintExporter'
+import { exportXhsCoverCollagePng } from '../utils/collageExporter'
 import AppIcon from './AppIcon.vue'
 
 const emit = defineEmits<{
@@ -16,6 +17,73 @@ const searchQuery = ref('')
 const editingId = ref<string | null>(null)
 const editingTitle = ref('')
 const backupInputRef = ref<HTMLInputElement | null>(null)
+
+// Xiaohongshu 3:4 Cover Collage Selection Mode
+const collageMode = ref(false)
+const selectedIds = ref<string[]>([])
+const coverTitle = ref('新手也能拼！超可爱拼豆图纸合集')
+const coverSubtitle = ref('真实烫豆预览 · 附精准色号 · 建议点赞收藏')
+const isExportingCollage = ref(false)
+
+function toggleCollageMode() {
+  collageMode.value = !collageMode.value
+  if (!collageMode.value) {
+    selectedIds.value = []
+  } else if (selectedIds.value.length === 0 && filteredRecords.value.length > 0) {
+    // Pre-select up to 4 most recent blueprints for instant 1-tap generation
+    selectedIds.value = filteredRecords.value.slice(0, Math.min(4, filteredRecords.value.length)).map((r) => r.id)
+  }
+}
+
+function toggleSelectRecord(id: string) {
+  const idx = selectedIds.value.indexOf(id)
+  if (idx >= 0) {
+    selectedIds.value = selectedIds.value.filter((x) => x !== id)
+  } else {
+    if (selectedIds.value.length >= 6) {
+      store.showToast('小红书 3:4 封面最多支持勾选 6 张（六宫格）', 'warning')
+      return
+    }
+    selectedIds.value = [...selectedIds.value, id]
+  }
+}
+
+function getSelectedOrder(id: string): number {
+  const idx = selectedIds.value.indexOf(id)
+  return idx >= 0 ? idx + 1 : 0
+}
+
+async function handleGenerateXhsCover() {
+  if (selectedIds.value.length === 0 || isExportingCollage.value) return
+  const recMap = new Map(store.historyRecords.value.map((r) => [r.id, r]))
+  const chosen = selectedIds.value
+    .map((id) => recMap.get(id))
+    .filter((r): r is SavedBlueprintRecord => Boolean(r))
+  if (chosen.length === 0) return
+
+  isExportingCollage.value = true
+  try {
+    const res = await exportXhsCoverCollagePng({
+      records: chosen,
+      coverTitle: coverTitle.value,
+      coverSubtitle: coverSubtitle.value,
+      creatorTag: store.watermark.text || '予玥·小红书',
+      brandSystem: store.brandSystem.value
+    })
+    store.openExportPreview({
+      blob: res.blob,
+      filename: res.filename,
+      title: coverTitle.value,
+      width: res.width,
+      height: res.height
+    })
+    store.showToast(`已生成小红书 3:4 真实烫豆 ${chosen.length}合1 封面！`, 'success')
+  } catch (err) {
+    store.showToast(err instanceof Error ? err.message : '封面生成失败', 'warning')
+  } finally {
+    isExportingCollage.value = false
+  }
+}
 
 const filteredRecords = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
@@ -127,7 +195,17 @@ onMounted(() => {
         <!-- Action & Search Bar -->
         <div class="history-top-bar">
           <button class="studio-btn primary" @click="handleSaveCurrent">
-            <AppIcon name="save" :size="14" /> 将当前画布存入历史
+            <AppIcon name="save" :size="14" /> 存当前画布
+          </button>
+
+          <button
+            class="studio-btn"
+            :class="{ sage: collageMode }"
+            title="从历史库勾选 4 张或 6 张图纸，一键拼成小红书 3:4 竖版「真实烫豆」合集封面！"
+            @click="toggleCollageMode"
+          >
+            <AppIcon name="sparkle" :size="14" />
+            {{ collageMode ? '退出拼封面' : '拼小红书 3:4 封面' }}
           </button>
 
           <div class="search-box">
@@ -165,7 +243,40 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="storage-tip">
+        <!-- Xiaohongshu 3:4 Cover Collage Config Panel -->
+        <div v-if="collageMode" class="collage-panel">
+          <div class="collage-panel-top">
+            <span class="collage-badge">
+              已勾选 <strong class="mono">{{ selectedIds.length }} / 6</strong> 张（推荐 4 张四宫格 或 6 张六宫格）
+            </span>
+            <button
+              class="studio-btn primary"
+              :disabled="selectedIds.length === 0 || isExportingCollage"
+              @click="handleGenerateXhsCover"
+            >
+              <AppIcon name="download" :size="14" />
+              {{ isExportingCollage ? '拼图中...' : `生成 3:4 真实烫豆封面 (${selectedIds.length}合1)` }}
+            </button>
+          </div>
+          <div class="collage-inputs">
+            <input
+              v-model="coverTitle"
+              class="studio-input"
+              type="text"
+              maxlength="36"
+              placeholder="封面大标题（如：新手也能拼！6张圣诞小挂件图纸）"
+            />
+            <input
+              v-model="coverSubtitle"
+              class="studio-input"
+              type="text"
+              maxlength="48"
+              placeholder="封面副标题（如：附 MARD 精准色号 · 建议收藏）"
+            />
+          </div>
+        </div>
+
+        <div v-else class="storage-tip">
           存在当前浏览器本地数据库 (IndexedDB) 中，关机/刷新不丢失；每次转图导入或导出图纸都会自动留档，也可通过「备份整库」在电脑与手机间互传。
         </div>
 
@@ -183,15 +294,24 @@ onMounted(() => {
             v-for="rec in filteredRecords"
             :key="rec.id"
             class="gallery-card"
+            :class="{ 'collage-selected': collageMode && getSelectedOrder(rec.id) > 0 }"
+            @click="collageMode ? toggleSelectRecord(rec.id) : undefined"
           >
-            <div class="thumb-wrap" @click="handleOpenRecord(rec)" title="点击打开到画布继续编辑">
+            <div
+              class="thumb-wrap"
+              @click.stop="collageMode ? toggleSelectRecord(rec.id) : handleOpenRecord(rec)"
+              :title="collageMode ? '点击勾选/取消加入封面' : '点击打开到画布继续编辑'"
+            >
               <img
                 v-if="rec.thumbnailDataUrl"
                 :src="rec.thumbnailDataUrl"
                 :alt="rec.title"
                 class="thumb-img"
               />
-              <span class="source-badge" :class="rec.source">
+              <span v-if="collageMode" class="pick-order-badge mono" :class="{ picked: getSelectedOrder(rec.id) > 0 }">
+                {{ getSelectedOrder(rec.id) > 0 ? getSelectedOrder(rec.id) : '+' }}
+              </span>
+              <span v-else class="source-badge" :class="rec.source">
                 {{ sourceLabel(rec.source) }}
               </span>
               <span class="dim-badge mono">{{ rec.width }}×{{ rec.height }}</span>
@@ -298,6 +418,68 @@ onMounted(() => {
   border-radius: 10px;
   padding: 7px 11px;
   margin-bottom: 14px;
+}
+
+.collage-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1.5px solid var(--accent);
+}
+
+.collage-panel-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.collage-badge {
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.collage-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .collage-inputs {
+    grid-template-columns: 1fr;
+  }
+}
+
+.gallery-card.collage-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.pick-order-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 800;
+  background: rgba(46, 37, 31, 0.55);
+  color: #ffffff;
+  border: 2px solid #ffffff;
+}
+
+.pick-order-badge.picked {
+  background: var(--accent);
 }
 
 .empty-history {
