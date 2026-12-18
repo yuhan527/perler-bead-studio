@@ -82,6 +82,7 @@ watch(
       @switch-studio="mobileExpressMode = false"
       @open-history="showHistoryModal = true"
       @open-help="showHelpModal = true"
+      @open-export="showExportModal = true"
     />
 
     <template v-else>
@@ -98,7 +99,7 @@ watch(
         <button class="mode-tab-btn" @click="mobileExpressMode = true">
           ⚡ 切回极速转图
         </button>
-        <span class="mode-tab-active">🎨 专业工作台（手修像素）</span>
+        <span class="mode-tab-active">🎨 专业精修（手修像素）</span>
       </div>
 
     <main class="studio-workspace">

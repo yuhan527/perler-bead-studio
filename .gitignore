@@ -4,6 +4,8 @@ node_modules/
 # Build output & deploy archives
 dist/
 *.zip
+generated-keys/
+.env.local
 
 # IDE & OS files
 .idea/

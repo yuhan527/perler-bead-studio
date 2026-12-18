@@ -20,6 +20,7 @@ const deviceId = ref<string>('')
 const showActivationModal = ref(false)
 const showAdminModal = ref(false)
 const pendingFeatureHint = ref<string>('')
+const hasSellerQuery = ref<boolean>(false)
 
 let initialized = false
 let ticker: ReturnType<typeof setInterval> | null = null
@@ -38,12 +39,14 @@ async function refreshHydrated() {
   activeLicense.value = st.activeLicense
 }
 
-function checkAdminHash() {
+function checkUrlFlags() {
   if (typeof window === 'undefined') return
   const hash = window.location.hash.toLowerCase()
   if (hash === '#admin' || hash === '#/admin') {
     showAdminModal.value = true
   }
+  const params = new URLSearchParams(window.location.search)
+  hasSellerQuery.value = params.get('mode') === 'seller'
 }
 
 function ensureInitialized() {
@@ -51,9 +54,9 @@ function ensureInitialized() {
   initialized = true
   syncFromSyncState()
   void refreshHydrated()
-  checkAdminHash()
+  checkUrlFlags()
   if (typeof window !== 'undefined') {
-    window.addEventListener('hashchange', checkAdminHash)
+    window.addEventListener('hashchange', checkUrlFlags)
   }
   if (!ticker && typeof setInterval !== 'undefined') {
     ticker = setInterval(() => {
@@ -65,32 +68,44 @@ function ensureInitialized() {
 export function useLicense() {
   ensureInitialized()
 
+  const isOwner = computed(() => {
+    const lic = activeLicense.value
+    return Boolean(lic && (lic.isOwner || lic.isPermanent || lic.tier === 'OWNER'))
+  })
+
+  const isSellerMode = computed(() => isOwner.value || hasSellerQuery.value)
+
   const isPro = computed(() => {
     const lic = activeLicense.value
     if (!lic) return false
+    if (lic.isPermanent || lic.tier === 'OWNER') return true
     return lic.expiresAt > effectiveNow.value
   })
 
   const isExpired = computed(() => {
     const lic = activeLicense.value
     if (!lic) return false
+    if (lic.isPermanent || lic.tier === 'OWNER') return false
     return lic.expiresAt <= effectiveNow.value
   })
 
   const tierLabel = computed(() => {
     const lic = activeLicense.value
     if (!lic) return '免费体验版'
-    if (lic.keyMasked === 'OWNER-SELF-PASS') return '店主自用通行证'
+    if (lic.isPermanent || lic.tier === 'OWNER') return '店主永久版'
     return TIER_MAP[lic.tier]?.label ?? 'PRO 会员'
   })
 
   const remainingMs = computed(() => {
     const lic = activeLicense.value
     if (!lic) return 0
+    if (lic.isPermanent || lic.tier === 'OWNER') return Number.MAX_SAFE_INTEGER
     return Math.max(0, lic.expiresAt - effectiveNow.value)
   })
 
   const remainingShort = computed(() => {
+    const lic = activeLicense.value
+    if (lic && (lic.isPermanent || lic.tier === 'OWNER')) return '永久版'
     const ms = remainingMs.value
     if (ms <= 0) return ''
     const totalHours = Math.ceil(ms / (60 * 60 * 1000))
@@ -108,6 +123,7 @@ export function useLicense() {
   const expiresAtFormatted = computed(() => {
     const lic = activeLicense.value
     if (!lic) return ''
+    if (lic.isPermanent || lic.tier === 'OWNER') return '永久有效（店主专属）'
     const d = new Date(lic.expiresAt)
     const yyyy = d.getFullYear()
     const mm = String(d.getMonth() + 1).padStart(2, '0')
@@ -158,8 +174,8 @@ export function useLicense() {
     return res
   }
 
-  async function grantOwnerSelfPass(days = 30) {
-    const lic = await activateOwnerSelfPass(days)
+  async function grantOwnerPermanentPass() {
+    const lic = await activateOwnerSelfPass()
     activeLicense.value = lic
     effectiveNow.value = Math.max(effectiveNow.value, Date.now())
     return lic
@@ -174,6 +190,8 @@ export function useLicense() {
   return {
     activeLicense,
     deviceId,
+    isOwner,
+    isSellerMode,
     isPro,
     isExpired,
     tierLabel,
@@ -190,7 +208,7 @@ export function useLicense() {
     closeAdminModal,
     requirePro,
     redeemKey,
-    grantOwnerSelfPass,
+    grantOwnerPermanentPass,
     resetForGuestTest,
     refreshHydrated
   }

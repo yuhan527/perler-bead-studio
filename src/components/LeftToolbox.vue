@@ -2,6 +2,7 @@
 import type { BrushSize, SymmetryMode, ToolType } from '../types/bead'
 import { formatBrandCode } from '../data/brandMapping'
 import { useStudioStore } from '../composables/useStudioStore'
+import { useLicense } from '../composables/useLicense'
 import AppIcon from './AppIcon.vue'
 
 defineProps<{
@@ -9,6 +10,7 @@ defineProps<{
 }>()
 
 const store = useStudioStore()
+const license = useLicense()
 
 const brushSizes: BrushSize[] = [1, 2, 3]
 
@@ -20,8 +22,14 @@ function toggleFocusRow() {
   if (store.focusRow.value !== null) {
     store.setFocusRow(null)
   } else {
+    if (!license.requirePro('逐行摆豆高亮尺')) return
     store.setFocusRow(0)
   }
+}
+
+function handleReinforce(mode: 'fragile' | 'outline') {
+  if (!license.requirePro(mode === 'fragile' ? '透明豆加固易断处' : '外圈透明豆防散加固')) return
+  store.reinforceTransparent(mode)
 }
 
 const tools: Array<{
@@ -203,16 +211,18 @@ const symmetryOptions: Array<{ id: SymmetryMode; label: string }> = [
           <button
             class="studio-btn small"
             title="智能检测悬空/单排易断部位（如胡须、帽球连接处），用透明豆 (H01/T01) 加固防折断"
-            @click="store.reinforceTransparent('fragile')"
+            @click="handleReinforce('fragile')"
           >
             加固易断处
+            <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
           </button>
           <button
             class="studio-btn small"
             title="给整个图案最外圈补 1 圈透明豆 (H01/T01)，适合挂件防散"
-            @click="store.reinforceTransparent('outline')"
+            @click="handleReinforce('outline')"
           >
             外圈透明豆
+            <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
           </button>
         </div>
         <button class="studio-btn danger full" @click="store.clearCanvas()">
@@ -289,6 +299,7 @@ const symmetryOptions: Array<{ id: SymmetryMode; label: string }> = [
         @click="toggleFocusRow"
       >
         {{ store.focusRow.value !== null ? `逐行摆豆中（第 ${store.focusRow.value + 1} 行）` : '开启逐行摆豆高亮尺' }}
+        <span v-if="!license.isPro.value && store.focusRow.value === null" class="pro-tag">PRO</span>
       </button>
 
       <!-- Reference Original Image Underlay (available after image-to-bead import) -->

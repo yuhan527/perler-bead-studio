@@ -4,11 +4,22 @@ import type { CellDelta } from '../types/bead'
 import { getBeadByCode } from '../data/beadPalette'
 import { formatBrandCode } from '../data/brandMapping'
 import { useStudioStore } from '../composables/useStudioStore'
+import { useLicense } from '../composables/useLicense'
 import { bresenhamLine, getBrushStampPoints, getSymmetricPoints } from '../utils/drawingAlgorithms'
 import { drawMeltedBeadCell, drawWatermarkOnRect } from '../utils/blueprintExporter'
 import AppIcon from './AppIcon.vue'
 
 const store = useStudioStore()
+const license = useLicense()
+
+function handleToggleFocusRowHud() {
+  if (store.focusRow.value !== null) {
+    store.setFocusRow(null)
+    return
+  }
+  if (!license.requirePro('逐行摆豆高亮尺')) return
+  store.setFocusRow(0)
+}
 
 const viewportRef = ref<HTMLDivElement | null>(null)
 const mainCanvasRef = ref<HTMLCanvasElement | null>(null)
@@ -1609,9 +1620,10 @@ onBeforeUnmount(() => {
           class="hud-btn"
           :class="{ active: store.focusRow.value !== null }"
           title="一键开关「逐行摆豆高亮尺」防串行（键盘 ↑ ↓ 切行）"
-          @click="store.setFocusRow(store.focusRow.value === null ? 0 : null)"
+          @click="handleToggleFocusRowHud"
         >
           逐行尺
+          <span v-if="!license.isPro.value && store.focusRow.value === null" class="pro-tag">PRO</span>
         </button>
         <button class="hud-btn fit" title="居中适配屏幕" @click="fitToScreen">
           <AppIcon name="fit" :size="14" /> 适配

@@ -11,7 +11,7 @@ const emit = defineEmits<{
     <div class="modal-panel help-modal">
       <div class="modal-header">
         <h3 class="modal-title">
-          <AppIcon name="sparkle" :size="18" /> 新手 1 分钟上手指南（高频问题速查）
+          <AppIcon name="sparkle" :size="18" /> 予玥拼好豆 · 新手 1 分钟上手指南
         </h3>
         <button class="studio-btn icon-only" @click="emit('close')">
           <AppIcon name="close" :size="16" />
@@ -65,7 +65,7 @@ const emit = defineEmits<{
           </div>
           <ul>
             <li>
-              点击顶栏「<strong>分板/更多</strong>」即可导出 <strong>A4 多页打印 PDF</strong>：第 1 页自带真实烫豆预览图 + <strong>带 <code>☐</code> 勾选框的纸质耗材采购单</strong>，打印出来拿笔边备豆边打勾。
+              点击顶栏「<strong>导出图纸</strong>」即可导出 <strong>A4 多页打印 PDF</strong>：第 1 页自带真实烫豆预览图 + <strong>带 <code>☐</code> 勾选框的纸质耗材采购单</strong>，打印出来拿笔边备豆边打勾。
             </li>
             <li>
               <strong>5mm 大豆 1:1 实寸垫板模式</strong>：每格严格按 <code>5.0mm × 5.0mm</code> 排版！打印弹窗里请务必勾选「<strong>实际大小 / 100% 缩放</strong>」（不要选“适合页面”），打印后用直尺量页眉的 <code>5cm 校准尺</code> 正好 5 厘米，即可直接垫在 5mm 透明拼豆板底下照着放豆！
@@ -84,7 +84,7 @@ const emit = defineEmits<{
               <strong>5 品牌 × 8 档套装</strong>：顶部（及手机极速版首页）可一键切换 <strong>MARD / COCO / 漫漫 / 盼盼 / 咪小窝</strong> 色号，并锁定 <code>24 / 48 / 72 / 96 / 120 / 144 / 221 / 291色</code> 套装。
             </li>
             <li>
-              <strong>自定义水印防盗</strong>：可在左侧「防盗水印与署名」或导出中心填上自己的昵称（如 <code>@你的小红书号</code>），系统会自动记住；导出「无水印交付版」时会自动隐藏水印，不会影响你平时发图设置。
+              <strong>自定义水印署名</strong>：水印默认关闭，导出的图纸干净清爽；如果你想发小红书防盗图，可在左侧「防盗水印与署名」或导出中心打开水印并填上你自己的昵称。
             </li>
             <li>
               <strong>手机 / 微信保存高清图</strong>：导出后会自动弹出预览大图，<strong>直接长按图片 → 保存到相册</strong> 即可原图直存。

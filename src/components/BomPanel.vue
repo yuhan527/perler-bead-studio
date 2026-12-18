@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { findClosestSubstitutes } from '../data/beadPalette'
 import { formatBrandCode } from '../data/brandMapping'
 import { useStudioStore } from '../composables/useStudioStore'
+import { useLicense } from '../composables/useLicense'
 import AppIcon from './AppIcon.vue'
 
 const emit = defineEmits<{
@@ -10,6 +11,7 @@ const emit = defineEmits<{
 }>()
 
 const store = useStudioStore()
+const license = useLicense()
 const swapTargetCode = ref<string | null>(null)
 
 function displayCode(code: string): string {
@@ -31,6 +33,11 @@ function onRowClick(code: string) {
 
 function toggleSwapTray(code: string) {
   swapTargetCode.value = swapTargetCode.value === code ? null : code
+}
+
+function handleToggleOutOfStock(code: string) {
+  if (!license.requirePro('标缺货自动避色')) return
+  store.toggleOutOfStock(code)
 }
 
 function applySwap(fromCode: string, toCode: string) {
@@ -192,9 +199,10 @@ function applySwap(fromCode: string, toCode: string) {
             <button
               class="stock-mini-btn"
               :class="{ active: store.outOfStockCodes.value.has(item.code) }"
-              @click="store.toggleOutOfStock(item.code)"
+              @click="handleToggleOutOfStock(item.code)"
             >
               {{ store.outOfStockCodes.value.has(item.code) ? '已标缺货' : '标为缺货' }}
+              <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
             </button>
           </div>
           <div class="swap-options">

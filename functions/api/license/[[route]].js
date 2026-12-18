@@ -12,7 +12,8 @@ const TIER_CONFIG = {
   PB1D: { tier: '1D', days: 1, maxDevices: 1, label: '1 天日卡' },
   PB3D: { tier: '3D', days: 3, maxDevices: 2, label: '3 天体验卡' },
   PB7D: { tier: '7D', days: 7, maxDevices: 2, label: '7 天周卡' },
-  PB30: { tier: '30D', days: 30, maxDevices: 2, label: '30 天月卡' }
+  PB30: { tier: '30D', days: 30, maxDevices: 2, label: '30 天月卡' },
+  PBYY: { tier: 'OWNER', days: 36500, maxDevices: 99, label: '店主永久权限' }
 }
 
 function json(body, status = 200) {

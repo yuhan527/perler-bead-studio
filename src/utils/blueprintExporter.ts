@@ -764,7 +764,7 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillText(
-      `客户效果确认预览图 · 共 ${bomItems.length} 种色号 / 总计 ${totalBeads} 颗豆`,
+      `真实烫豆效果预览图 · 共 ${bomItems.length} 种色号 / 总计 ${totalBeads} 颗豆`,
       marginX + contentW / 2,
       legendTop + 30
     )
@@ -934,10 +934,7 @@ export async function exportFullBlueprintPng(
 }
 
 /**
- * Exports an anti-free-rider Client Preview PNG (闲鱼防白嫖客户预览图):
- * - Melted bead simulation (真实烫豆)
- * - ZERO bead codes inside cells & ZERO bottom BOM color table (prevents free-riding!)
- * - High-opacity dense diagonal protective watermark
+ * Exports a watermarked melted-bead preview PNG (hidden owner utility).
  */
 export async function exportClientPreviewPng(
   config: BlueprintExportConfig
@@ -953,15 +950,15 @@ export async function exportClientPreviewPng(
   const baseTag = config.watermark?.text?.trim()
   const previewWatermark: WatermarkOptions = {
     enabled: true,
-    text: baseTag ? `${baseTag} · 效果预览 禁搬运` : '效果预览 · 仅供确认 禁搬运',
+    text: baseTag ? `${baseTag} · 效果预览 禁搬运` : '效果预览 · 仅供预览 禁搬运',
     mode: 'tile',
     opacity: 0.28,
     size: 'md'
   }
 
   const canvas = renderBlueprintCanvas({
-    title: `${config.title}（客户效果预览图）`,
-    subtitle: '真实烫豆成品模拟预览 · 已隐藏色号，确认效果满意后发送高清无水印完整图纸',
+    title: `${config.title}（效果预览图）`,
+    subtitle: '真实烫豆成品模拟预览 · 已隐藏格内色号与底部耗材表',
     fullWidth: config.width,
     fullHeight: config.height,
     grid: effectiveGrid,
@@ -984,16 +981,13 @@ export async function exportClientPreviewPng(
 
   const blob = await canvasToPngBlob(canvas)
   const safeName = sanitizeFilename(config.title)
-  const filename = `${safeName}_客户预览图_${config.width}x${config.height}.png`
+  const filename = `${safeName}_效果预览图_${config.width}x${config.height}.png`
   triggerBlobDownload(blob, filename)
   return { blob, filename, width: canvas.width, height: canvas.height }
 }
 
 /**
- * Exports a Clean Watermark-Free Buyer Delivery PNG (闲鱼/定制交付无水印图):
- * - Forces watermark OFF without altering user's saved Xiaohongshu watermark preferences
- * - Crisp sharp bead codes + 4-sided coordinates + full bottom BOM legend
- * - Clean buyer-friendly footer without creator anti-theft text
+ * Exports a Clean Watermark-Free PNG (forces watermark OFF without altering saved preferences).
  */
 export async function exportCleanDeliveryPng(
   config: BlueprintExportConfig

@@ -4,6 +4,7 @@ import {
   generateBatchSignedKeys,
   LICENSE_TIERS,
   normalizeCardKey,
+  OWNER_TIER_META,
   TIER_MAP,
   verifyAdminPasscode,
   verifySignedCardKey,
@@ -37,6 +38,7 @@ const passcodeInput = ref('')
 const authError = ref('')
 const activePasscode = ref('')
 
+const allAdminTiers = [...LICENSE_TIERS, OWNER_TIER_META]
 const activeTab = ref<'generate' | 'verify' | 'logs'>('generate')
 const selectedTier = ref<LicenseTier>('30D')
 const batchCount = ref<number>(20)
@@ -82,7 +84,7 @@ async function handleGenerateBatch() {
     store.showToast(syncRes.message, syncRes.ok ? 'success' : 'warning')
   } else {
     store.showToast(
-      `已生成 ${keys.length} 个「${TIER_MAP[selectedTier.value].label}」防伪卡密，可直接复制挂闲鱼发货！`,
+      `已生成 ${keys.length} 个「${TIER_MAP[selectedTier.value].label}」防伪卡密，一行一码可直接复制或导出 .txt`,
       'success'
     )
   }
@@ -104,7 +106,7 @@ async function copyKeysText(keys: string[]) {
   const text = keys.join('\n')
   try {
     await navigator.clipboard.writeText(text)
-    store.showToast(`已复制 ${keys.length} 条卡密（一行一个，可直接粘贴闲鱼自动发货）`, 'success')
+    store.showToast(`已复制 ${keys.length} 条卡密（一行一个，可直接粘贴自动发货）`, 'success')
   } catch {
     store.showToast('浏览器未授予剪贴板权限，请直接点导出 .txt 或手动全选复制', 'warning')
   }
@@ -125,15 +127,18 @@ function handleCheckKey() {
   const res = verifySignedCardKey(norm)
   verifyResultOk.value = res.valid
   if (res.valid && res.meta) {
-    verifyResultText.value = `✓ 正版防伪签名有效！档位：${res.meta.label}（${res.meta.days} 天，前缀 ${res.meta.prefix}）`
+    verifyResultText.value =
+      res.tier === 'OWNER'
+        ? `✓ 正版店主永久特权码（${res.meta.prefix}）！激活后永久免过期并解锁店主专属运营工具`
+        : `✓ 正版防伪签名有效！档位：${res.meta.label}（${res.meta.days} 天，前缀 ${res.meta.prefix}）`
   } else {
     verifyResultText.value = `✕ 校验未通过：${res.reason ?? '卡密无效'}`
   }
 }
 
-async function handleOwnerSelfActivate(days: number) {
-  await license.grantOwnerSelfPass(days)
-  store.showToast(`已为本机一键开启店主自用通行证（${days} 天）`, 'success')
+async function handleOwnerPermanentActivate() {
+  await license.grantOwnerPermanentPass()
+  store.showToast('👑 已为本机开启「店主永久权限」（永久免过期 + 解锁小红书/运营工具）', 'success')
 }
 
 async function handleResetGuestMode() {
@@ -186,8 +191,8 @@ function formatBatchDate(ts: number): string {
             <strong>{{ isCloudLicenseEnabled() ? `云端 KV 核销 (${getLicenseApiBase()})` : '0 元离线防伪签名模式（免服务器直接卖）' }}</strong>
           </span>
           <div class="owner-quick-btns">
-            <button class="studio-btn small sage" @click="handleOwnerSelfActivate(30)">
-              本机店主自用 (30天)
+            <button class="studio-btn small primary" @click="handleOwnerPermanentActivate">
+              👑 本机开启店主永久权限
             </button>
             <button class="studio-btn small" @click="handleResetGuestMode">
               切游客态测门禁
@@ -210,13 +215,13 @@ function formatBatchDate(ts: number): string {
         <!-- Tab 1: Batch Generator -->
         <div v-if="activeTab === 'generate'" class="tab-panel">
           <div class="form-row">
-            <span class="form-label">选择限时档位</span>
+            <span class="form-label">选择卡密档位（PBYY 仅限店主自用多设备永久激活，勿对外售卖）</span>
             <div class="tier-pills">
               <button
-                v-for="t in LICENSE_TIERS"
+                v-for="t in allAdminTiers"
                 :key="t.tier"
                 class="tier-pill"
-                :class="{ active: selectedTier === t.tier }"
+                :class="{ active: selectedTier === t.tier, owner: t.tier === 'OWNER' }"
                 @click="selectedTier = t.tier"
               >
                 <strong>{{ t.label }}</strong>
@@ -230,7 +235,7 @@ function formatBatchDate(ts: number): string {
               <span class="form-label">生成数量</span>
               <div class="qty-pills">
                 <button
-                  v-for="q in [1, 5, 10, 20, 50, 100]"
+                  v-for="q in [1, 10, 20, 50, 100, 500]"
                   :key="q"
                   class="qty-btn mono"
                   :class="{ active: batchCount === q }"
@@ -248,7 +253,7 @@ function formatBatchDate(ts: number): string {
                 class="studio-input"
                 type="text"
                 maxlength="30"
-                placeholder="如：闲鱼圣诞自动发货第1批"
+                placeholder="如：自动发货第1批 / 手机自用永久码"
               />
             </div>
           </div>
@@ -267,7 +272,7 @@ function formatBatchDate(ts: number): string {
               class="studio-btn sage"
               @click="copyKeysText(generatedKeys)"
             >
-              复制全部（闲鱼自动发货格式）
+              复制全部（自动发货格式）
             </button>
             <button
               v-if="generatedKeys.length > 0"
@@ -470,8 +475,12 @@ function formatBatchDate(ts: number): string {
 
 .tier-pills {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
+}
+
+.tier-pill.owner {
+  border-style: dashed;
 }
 
 .tier-pill {

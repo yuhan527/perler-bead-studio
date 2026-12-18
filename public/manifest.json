@@ -1,7 +1,7 @@
 {
-  "name": "拼豆像素图纸工作台 · BlueprintStudio Pro",
-  "short_name": "拼豆工作台",
-  "description": "专业级 104×104 拼豆像素图纸工作台，支持 221/291 Mard 色卡、CIELAB 图片转图纸与超清分板导出",
+  "name": "予玥拼好豆 · 拼豆像素图纸工作台",
+  "short_name": "予玥拼好豆",
+  "description": "予玥拼好豆：可爱高效的拼豆照片转图纸工具，支持 5 大品牌 8 档色卡、真实烫豆预览、超清分板与 A4 1:1 实寸打印",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#f6f0e6",

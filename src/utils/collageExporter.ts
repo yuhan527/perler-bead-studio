@@ -399,7 +399,7 @@ export async function exportXianyuTriptychPng(params: {
 
   // Panel 1: Original Reference Photo
   if (hasSource && params.sourceImage) {
-    const box = drawPanelFrame(curPanel++, '01', '客户原图参考', '#6B8E78')
+    const box = drawPanelFrame(curPanel++, '01', '原图参考', '#6B8E78')
     ctx.save()
     roundRectPath(ctx, box.contentX, box.contentY, box.contentW, box.contentH, 16)
     ctx.fillStyle = '#FAF6F0'
@@ -569,7 +569,7 @@ export async function exportXianyuTriptychPng(params: {
 
   const blob = await canvasToPngBlob(canvas)
   const safeName = sanitizeFilename(params.title)
-  const filename = `${safeName}_闲鱼三联展示图_${params.width}x${params.height}.png`
+  const filename = `${safeName}_三联对比展示图_${params.width}x${params.height}.png`
   triggerBlobDownload(blob, filename)
   return { blob, filename, width: canvasW, height: canvasH }
 }

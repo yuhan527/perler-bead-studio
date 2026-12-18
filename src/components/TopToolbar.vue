@@ -6,14 +6,7 @@ import { BRAND_SYSTEMS } from '../data/brandMapping'
 import { useStudioStore } from '../composables/useStudioStore'
 import { useLicense } from '../composables/useLicense'
 import { buildProjectJson, parseProjectJson } from '../utils/projectStorage'
-import {
-  exportCleanDeliveryPng,
-  exportClientPreviewPng,
-  exportFullBlueprintPng,
-  exportXhsSharePng,
-  sanitizeFilename,
-  triggerBlobDownload
-} from '../utils/blueprintExporter'
+import { sanitizeFilename, triggerBlobDownload } from '../utils/blueprintExporter'
 import AppIcon from './AppIcon.vue'
 
 const emit = defineEmits<{
@@ -27,7 +20,6 @@ const emit = defineEmits<{
 const store = useStudioStore()
 const license = useLicense()
 const jsonInputRef = ref<HTMLInputElement | null>(null)
-const isDirectExporting = ref(false)
 
 // Hidden 7-tap owner shortcut on brand badge to open #admin key generator on mobile/desktop
 let brandTapCount = 0
@@ -43,75 +35,6 @@ function onBrandBadgeTap() {
   brandTapTimer = setTimeout(() => {
     brandTapCount = 0
   }, 1500)
-}
-
-async function handleQuickDirectExport(
-  mode: 'normal' | 'mirror' | 'preview' | 'clean' | 'xhs' = 'normal'
-) {
-  if (isDirectExporting.value) return
-  if (mode !== 'preview') {
-    const label =
-      mode === 'clean'
-        ? '无水印高清交付版'
-        : mode === 'xhs'
-        ? '小红书自定义水印版'
-        : mode === 'mirror'
-        ? '镜像超清图纸导出'
-        : '超清完整带色号图纸导出'
-    if (!license.requirePro(label)) return
-  }
-  isDirectExporting.value = true
-  try {
-    const cfg = {
-      title: store.title.value,
-      width: store.width.value,
-      height: store.height.value,
-      grid: store.grid.value,
-      paletteSeries: store.paletteSeries.value,
-      paletteKit: store.paletteKit.value,
-      brandSystem: store.brandSystem.value,
-      renderStyle: store.viewOptions.renderStyle,
-      showCodes: true,
-      pegboardSize: store.viewOptions.pegboardSize,
-      showPegboardLines: false,
-      watermark: { ...store.watermark },
-      mirrorH: mode === 'mirror'
-    }
-    const res =
-      mode === 'preview'
-        ? await exportClientPreviewPng(cfg)
-        : mode === 'clean'
-        ? await exportCleanDeliveryPng(cfg)
-        : mode === 'xhs'
-        ? await exportXhsSharePng(cfg)
-        : await exportFullBlueprintPng(cfg)
-    store.openExportPreview({
-      blob: res.blob,
-      filename: res.filename,
-      title: store.title.value,
-      width: res.width,
-      height: res.height
-    })
-    store.showToast(
-      mode === 'preview'
-        ? '已生成「闲鱼防白嫖预览图」（隐色号 + 高浓水印）'
-        : mode === 'clean'
-        ? '已生成「闲鱼无水印交付版」（已自动去水印）'
-        : mode === 'xhs'
-        ? '已生成「小红书分享版」（自动带 12% 淡水印防盗）'
-        : mode === 'mirror'
-        ? '已生成左右镜像版超清图纸（支持长按保存）'
-        : '已生成普通版超清图纸（支持长按保存）',
-      'success'
-    )
-    if (mode !== 'preview') {
-      void store.saveCurrentToHistory('auto-export', true)
-    }
-  } catch (err) {
-    store.showToast(err instanceof Error ? err.message : '整图导出失败', 'warning')
-  } finally {
-    isDirectExporting.value = false
-  }
 }
 
 function handleExportJson() {
@@ -157,8 +80,8 @@ async function onJsonFileSelected(e: Event) {
           <span class="bead-dot" />
         </span>
         <div class="brand-text">
-          <span class="brand-name">拼豆像素图纸工作台</span>
-          <span class="brand-sub">BlueprintStudio Pro</span>
+          <span class="brand-name">予玥拼好豆</span>
+          <span class="brand-sub">拼豆图纸工作台</span>
         </div>
       </div>
 
@@ -216,49 +139,19 @@ async function onJsonFileSelected(e: Event) {
     </div>
 
     <div class="toolbar-right">
-      <button class="studio-btn sage" @click="emit('open-converter')">
+      <button class="studio-btn primary" @click="emit('open-converter')">
         <AppIcon name="image" :size="15" />
-        <span>图片转图纸</span>
+        <span>照片转图纸</span>
       </button>
 
       <button
-        class="studio-btn primary"
-        :disabled="isDirectExporting"
-        title="闲鱼防白嫖：一键导出真实烫豆预览图（隐藏色号 + 高浓防盗水印）发客户确认"
-        @click="handleQuickDirectExport('preview')"
-      >
-        <AppIcon name="sparkle" :size="14" />
-        <span>客户预览</span>
-      </button>
-
-      <button
-        class="studio-btn"
-        :disabled="isDirectExporting"
-        title="付费交付：自动关掉水印，一键导出高清无水印完整带色号图纸"
-        @click="handleQuickDirectExport('clean')"
-      >
-        <AppIcon name="download" :size="14" />
-        <span>无水印交付</span>
-        <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
-      </button>
-
-      <button
-        class="studio-btn"
-        :disabled="isDirectExporting"
-        title="小红书分享版：自动开启 12% 淡水印防盗（可在左侧自定义你的昵称）"
-        @click="handleQuickDirectExport('xhs')"
-      >
-        <span>小红书版</span>
-        <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
-      </button>
-
-      <button
-        class="studio-btn"
-        title="打开导出中心：支持镜像、闲鱼三联主图、水印设置、分板打包 ZIP 或纯像素 PNG"
+        class="studio-btn sage"
+        title="打开导出图纸中心：高清整图 / 镜像图 / 真实烫豆图 / 大板分块导出 / A4 打印 PDF"
         @click="emit('open-export')"
       >
-        <AppIcon name="layers" :size="14" />
-        <span>分板/更多</span>
+        <AppIcon name="download" :size="14" />
+        <span>导出图纸</span>
+        <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
       </button>
 
       <div class="divider" />
@@ -292,21 +185,29 @@ async function onJsonFileSelected(e: Event) {
       />
 
       <button
-        class="license-pill"
-        :class="{ active: license.isPro.value }"
-        :title="license.isPro.value ? `${license.tierLabel.value}，到期 ${license.expiresAtFormatted.value}` : '输入限时卡密解锁全部无水印/分板/PDF 导出'"
-        @click="license.openActivationModal()"
-      >
-        <AppIcon name="sparkle" :size="13" />
-        <span>{{ license.isPro.value ? `PRO · ${license.remainingShort.value}` : '卡密激活' }}</span>
-      </button>
-
-      <button
         class="studio-btn"
         title="新手 1 分钟指南：ΔE 相似色合并、逐行尺、分板接缝与 A4 实寸打印说明"
         @click="emit('open-help')"
       >
         <span>帮助</span>
+      </button>
+
+      <button
+        class="license-pill"
+        :class="{ active: license.isPro.value }"
+        :title="license.isPro.value ? `${license.tierLabel.value}，到期 ${license.expiresAtFormatted.value}` : '点击输入卡密激活，解锁高清图纸导出与高级拼豆辅助'"
+        @click="license.openActivationModal()"
+      >
+        <AppIcon name="sparkle" :size="13" />
+        <span>
+          {{
+            license.isOwner.value
+              ? '👑 店主永久版'
+              : license.isPro.value
+              ? `已激活 · ${license.remainingShort.value}`
+              : '未激活'
+          }}
+        </span>
       </button>
 
       <button

@@ -54,12 +54,12 @@ async function handleActivate() {
 }
 
 const proHighlights = [
-  { title: '无水印高清交付图', desc: '一键去除水印，导出带清晰色号 + 耗材表的专业原图' },
-  { title: '小红书自定义水印版', desc: '自动加 12% 淡水印署名防盗图，适合日常发笔记' },
-  { title: '大图多板分块 ZIP', desc: '最高 208×208 超大图按 52/29 拼板切分并保留重叠对齐缝' },
-  { title: 'A4 多页 / 实寸 PDF', desc: '支持 5mm 1:1 实寸垫板打印 + 纸质打勾耗材单' },
-  { title: '镜像图纸导出', desc: '一键出左右/上下镜像图，文字图案烫豆翻面不出错' },
-  { title: '一键拼封面 & 三联主图', desc: '历史库勾 4～6 张拼小红书 3:4 封面，及闲鱼三联对比主图' }
+  { title: '下载超清带色号图纸', desc: '完整清晰色号 + 四向标尺 + 底部耗材清单，直接照着拼' },
+  { title: '大板物理分块 & 镜像图', desc: '最高 208×208 自动切分 A1/A2 拼板（含对齐缝）与左右镜像导出' },
+  { title: '真实烫豆图 & A4 打印 PDF', desc: '仿真烫豆效果图、5mm 1:1 实寸垫板打印与纸质打勾耗材单' },
+  { title: '标缺货自动避色', desc: '标出家里缺的豆子，转图和平替推荐自动绕开不踩坑' },
+  { title: '透明豆一键加固易断处', desc: '自动识别细枝/帽球等易断连接点，一键补透明豆防折断' },
+  { title: '逐行摆豆高亮尺', desc: '压暗其余行、逐行高亮推进，拼大板数格子绝不串行' }
 ]
 </script>
 
@@ -69,7 +69,13 @@ const proHighlights = [
       <div class="modal-header">
         <h3 class="modal-title">
           <AppIcon name="sparkle" :size="18" />
-          {{ license.isPro.value ? 'PRO 限时通行证 · 续费与状态' : '激活限时卡密 · 解锁 PRO 导出' }}
+          {{
+            license.isOwner.value
+              ? '予玥拼好豆 · 店主永久权限'
+              : license.isPro.value
+              ? '予玥拼好豆 · 已激活通行证'
+              : '予玥拼好豆 · 激活卡密解锁'
+          }}
         </h3>
         <button class="studio-btn icon-only" @click="emit('close')">
           <AppIcon name="close" :size="16" />
@@ -79,9 +85,9 @@ const proHighlights = [
       <div class="modal-body">
         <!-- Contextual trigger banner when user clicked a gated feature -->
         <div v-if="license.pendingFeatureHint.value && !license.isPro.value" class="gate-hint-banner">
-          <strong>🔒「{{ license.pendingFeatureHint.value }}」属于 PRO 导出功能</strong>
+          <strong>🔒「{{ license.pendingFeatureHint.value }}」需要激活卡密后使用</strong>
           <span>
-            游客可无限免费体验图片转图纸、5 品牌 8 档色卡、画布编辑、逐行摆豆尺与「防白嫖客户预览图」；输入限时卡密即可立即解锁全部无水印高清导出！
+            游客可免费无限上传照片、切换 5 大品牌和 8 档色卡、在画布上预览像素图与真实烫豆效果并查看总豆数和尺寸；输入卡密即可立即解锁高清图纸下载与全部拼豆神器！
           </span>
         </div>
 
@@ -89,16 +95,27 @@ const proHighlights = [
         <div class="status-card" :class="{ active: license.isPro.value, expired: license.isExpired.value }">
           <div class="status-main">
             <span class="status-pill" :class="{ active: license.isPro.value }">
-              {{ license.isPro.value ? 'PRO 已激活' : license.isExpired.value ? '通行证已到期' : '当前：免费体验版' }}
+              {{
+                license.isOwner.value
+                  ? '👑 店主永久版'
+                  : license.isPro.value
+                  ? '已激活'
+                  : license.isExpired.value
+                  ? '通行证已到期'
+                  : '当前：未激活'
+              }}
             </span>
-            <strong v-if="license.isPro.value" class="status-tier">
+            <strong v-if="license.isOwner.value" class="status-tier">
+              店主永久权限已生效 · 全功能与小红书运营工具永久免过期
+            </strong>
+            <strong v-else-if="license.isPro.value" class="status-tier">
               {{ license.tierLabel.value }} · {{ license.remainingShort.value }}
             </strong>
             <strong v-else-if="license.isExpired.value" class="status-tier">
-              历史图纸库已完整保留，输入新卡密即可继续使用全部 PRO 导出
+              你的历史图纸已完整保留，输入新卡密即可继续下载与使用高级功能
             </strong>
             <strong v-else class="status-tier">
-              先免费试转预览，满意再入短期卡密，无长期绑卡扣费
+              先免费传照片看效果，觉得清晰满意再激活短期卡密，不绑自动扣费
             </strong>
           </div>
           <div v-if="license.activeLicense.value" class="status-meta mono">

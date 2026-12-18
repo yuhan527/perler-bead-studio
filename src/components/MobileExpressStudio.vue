@@ -16,8 +16,8 @@ import {
 } from '../utils/imageConverter'
 import { floodFillBFS } from '../utils/drawingAlgorithms'
 import {
-  exportCleanDeliveryPng,
   exportClientPreviewPng,
+  exportFullBlueprintPng,
   exportXhsSharePng
 } from '../utils/blueprintExporter'
 import { exportXianyuTriptychPng } from '../utils/collageExporter'
@@ -27,6 +27,7 @@ const emit = defineEmits<{
   (e: 'switch-studio'): void
   (e: 'open-history'): void
   (e: 'open-help'): void
+  (e: 'open-export'): void
 }>()
 
 const store = useStudioStore()
@@ -53,6 +54,7 @@ const sourceUrl = ref<string | null>(null)
 const loadedImage = ref<HTMLImageElement | null>(null)
 const lastResult = ref<ConversionResult | null>(null)
 const showGrid = ref(false)
+const previewStyle = ref<'flat' | 'bead'>('flat')
 const hollowSeeds = ref<Array<{ nx: number; ny: number }>>([])
 const activePreset = ref<'charm' | 'pet' | 'photo' | 'pixel' | null>(null)
 const isExporting = ref(false)
@@ -254,8 +256,32 @@ function renderPreview(result: ConversionResult) {
       if (!code) continue
       const bead = getBeadByCode(code)
       if (!bead) continue
-      ctx.fillStyle = bead.effectType === '透明' ? '#E4F0F7' : bead.hex
-      ctx.fillRect(pad + x * cellPx, pad + y * cellPx, cellPx, cellPx)
+      const cx = pad + x * cellPx
+      const cy = pad + y * cellPx
+      const fillHex = bead.effectType === '透明' ? '#E4F0F7' : bead.hex
+      if (previewStyle.value === 'bead' && cellPx >= 4) {
+        const rad = cellPx * 0.45
+        const mx = cx + cellPx / 2
+        const my = cy + cellPx / 2
+        ctx.fillStyle = fillHex
+        ctx.beginPath()
+        ctx.arc(mx, my, rad, 0, Math.PI * 2)
+        ctx.fill()
+        // Subtle bead hole & top-left specular sheen
+        if (cellPx >= 6) {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.28)'
+          ctx.beginPath()
+          ctx.arc(mx - rad * 0.28, my - rad * 0.28, rad * 0.26, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.fillStyle = 'rgba(42, 32, 24, 0.22)'
+          ctx.beginPath()
+          ctx.arc(mx, my, rad * 0.26, 0, Math.PI * 2)
+          ctx.fill()
+        }
+      } else {
+        ctx.fillStyle = fillHex
+        ctx.fillRect(cx, cy, cellPx, cellPx)
+      }
     }
   }
 
@@ -372,23 +398,30 @@ watch(
     () => store.paletteKit.value,
     () => store.excludeSpecialEffects.value,
     () => store.outOfStockCodes.value.size,
-    showGrid
+    showGrid,
+    previewStyle
   ],
   scheduleConvert,
   { deep: true }
 )
 
-async function handleExpressExport(mode: 'preview' | 'clean' | 'xhs' | 'triptych') {
+async function handleExpressExport(
+  mode: 'normal' | 'mirror' | 'bead' | 'preview' | 'xhs' | 'triptych'
+) {
   if (!lastResult.value || isExporting.value) return
-  if (mode !== 'preview') {
-    const label =
-      mode === 'clean'
-        ? '闲鱼无水印交付版'
-        : mode === 'xhs'
-        ? '小红书分享版(淡水印)'
-        : '闲鱼三联对比主图'
-    if (!license.requirePro(label)) return
-  }
+  const label =
+    mode === 'mirror'
+      ? '左右镜像高清图纸'
+      : mode === 'bead'
+      ? '真实烫豆效果图'
+      : mode === 'xhs'
+      ? '小红书淡水印分享版'
+      : mode === 'triptych'
+      ? '三联对比展示图'
+      : mode === 'preview'
+      ? '隐色号水印预览图'
+      : '超清带色号图纸 + 耗材清单'
+  if (!license.requirePro(label)) return
   isExporting.value = true
   try {
     const cfg = {
@@ -399,21 +432,21 @@ async function handleExpressExport(mode: 'preview' | 'clean' | 'xhs' | 'triptych
       paletteSeries: store.paletteSeries.value,
       paletteKit: store.paletteKit.value,
       brandSystem: store.brandSystem.value,
-      renderStyle: 'flat' as const,
-      showCodes: true,
+      renderStyle: mode === 'bead' ? ('bead' as const) : ('flat' as const),
+      showCodes: mode !== 'bead',
       pegboardSize: store.viewOptions.pegboardSize,
       showPegboardLines: false,
-      watermark: { ...store.watermark }
+      watermark: { ...store.watermark },
+      mirrorH: mode === 'mirror'
     }
 
     const res =
       mode === 'preview'
         ? await exportClientPreviewPng(cfg)
-        : mode === 'clean'
-        ? await exportCleanDeliveryPng(cfg)
         : mode === 'xhs'
         ? await exportXhsSharePng(cfg)
-        : await exportXianyuTriptychPng({
+        : mode === 'triptych'
+        ? await exportXianyuTriptychPng({
             title: store.title.value,
             width: lastResult.value.width,
             height: lastResult.value.height,
@@ -422,6 +455,7 @@ async function handleExpressExport(mode: 'preview' | 'clean' | 'xhs' | 'triptych
             creatorTag: store.watermark.text.trim(),
             sourceImage: loadedImage.value
           })
+        : await exportFullBlueprintPng(cfg)
 
     store.openExportPreview({
       blob: res.blob,
@@ -447,6 +481,21 @@ async function handleExpressExport(mode: 'preview' | 'clean' | 'xhs' | 'triptych
   } finally {
     isExporting.value = false
   }
+}
+
+function handleOpenMoreExports() {
+  if (lastResult.value) {
+    const refUrl = loadedImage.value
+      ? renderAlignedReferenceDataUrl(loadedImage.value, { ...opts })
+      : undefined
+    store.applyConvertedGrid(
+      lastResult.value.grid,
+      lastResult.value.width,
+      lastResult.value.height,
+      refUrl
+    )
+  }
+  emit('open-export')
 }
 
 function handleSendToWorkbench() {
@@ -476,7 +525,7 @@ onBeforeUnmount(() => {
     <header class="express-header studio-card">
       <div class="express-brand" @click="onExpressBrandTap">
         <span class="brand-dot" />
-        <strong>极速转图</strong>
+        <strong>予玥拼好豆</strong>
       </div>
       <div class="header-right">
         <button
@@ -484,16 +533,16 @@ onBeforeUnmount(() => {
           :class="{ active: license.isPro.value }"
           @click="license.openActivationModal()"
         >
-          {{ license.isPro.value ? license.remainingShort.value : '卡密' }}
+          {{ license.isOwner.value ? '👑 永久' : license.isPro.value ? license.remainingShort.value : '未激活' }}
         </button>
         <button class="studio-btn small" @click="emit('open-help')">
           帮助
         </button>
         <button class="studio-btn small" @click="emit('open-history')">
-          拼封面
+          历史
         </button>
         <button class="studio-btn small primary" @click="emit('switch-studio')">
-          工作台
+          专业精修
         </button>
       </div>
     </header>
@@ -552,7 +601,7 @@ onBeforeUnmount(() => {
         <div v-if="!sourceUrl" class="upload-box" @click="triggerUpload">
           <AppIcon name="upload" :size="30" />
           <strong>点击从相册选择照片 / 卡通图</strong>
-          <span>30 秒搞定闲鱼防白嫖预览图 & 无水印交付图</span>
+          <span>免费预览像素图纸、真实烫豆效果、豆数与成品尺寸</span>
         </div>
 
         <template v-else>
@@ -600,6 +649,13 @@ onBeforeUnmount(() => {
             >
               <span class="bg-dot" :style="{ backgroundColor: bgHex }" />
               <span>{{ opts.removeBg ? '已开启一键去背景' : '一键去背景' }}</span>
+            </button>
+            <button
+              class="mini-tool-btn"
+              :class="{ active: previewStyle === 'bead' }"
+              @click="previewStyle = previewStyle === 'bead' ? 'flat' : 'bead'"
+            >
+              {{ previewStyle === 'bead' ? '真实烫豆中' : '真实烫豆' }}
             </button>
             <button class="mini-tool-btn" :class="{ active: showGrid }" @click="showGrid = !showGrid">
               {{ showGrid ? '隐网格' : '看网格' }}
@@ -656,54 +712,68 @@ onBeforeUnmount(() => {
         </template>
       </section>
 
-      <!-- Step 3: 1-Tap Export Cards (Long-Press Save to Photos!) -->
+      <!-- Step 3: Player-Friendly Export Cards (Long-Press Save to Photos!) -->
       <section class="express-card studio-card">
         <div class="step-head">
           <span class="step-num mono">3</span>
-          <strong>一键出图（生成后长按直接存相册）</strong>
+          <strong>导出高清图纸（生成后长按直接存相册）</strong>
         </div>
 
         <div class="export-grid-2">
           <button
             class="exp-big-btn preview"
             :disabled="!lastResult || isExporting"
-            @click="handleExpressExport('preview')"
+            @click="handleExpressExport('normal')"
           >
-            <strong>闲鱼防白嫖预览图 · 免费</strong>
-            <span>真实烫豆 · 隐色号 · 高浓水印</span>
+            <strong>高清带色号图纸 <span v-if="!license.isPro.value" class="pro-tag">PRO</span></strong>
+            <span>锐利色号文字 · 含底部耗材表</span>
           </button>
 
           <button
             class="exp-big-btn clean"
             :disabled="!lastResult || isExporting"
-            @click="handleExpressExport('clean')"
+            @click="handleExpressExport('mirror')"
           >
-            <strong>闲鱼无水印交付版 <span v-if="!license.isPro.value" class="pro-tag">PRO</span></strong>
-            <span>自动去水印 · 完整高清色号表</span>
+            <strong>左右镜像图纸 <span v-if="!license.isPro.value" class="pro-tag">PRO</span></strong>
+            <span>文字图案 / 烫豆翻面摆豆必用</span>
           </button>
 
           <button
             class="exp-big-btn xhs"
             :disabled="!lastResult || isExporting"
-            @click="handleExpressExport('xhs')"
+            @click="handleExpressExport('bead')"
           >
-            <strong>小红书分享版 <span v-if="!license.isPro.value" class="pro-tag">PRO</span></strong>
-            <span>自动带 12% 淡水印署名防盗</span>
+            <strong>真实烫豆效果图 <span v-if="!license.isPro.value" class="pro-tag">PRO</span></strong>
+            <span>仿真烫豆成品感 · 发朋友圈超美</span>
           </button>
 
           <button
             class="exp-big-btn trip"
             :disabled="!lastResult || isExporting"
-            @click="handleExpressExport('triptych')"
+            @click="handleOpenMoreExports"
           >
-            <strong>闲鱼三联对比主图 <span v-if="!license.isPro.value" class="pro-tag">PRO</span></strong>
-            <span>原图 + 烫豆效果 + 色号特写</span>
+            <strong>大板分块 / A4 打印 <span v-if="!license.isPro.value" class="pro-tag">PRO</span></strong>
+            <span>A1/A2 分板 ZIP · 1:1 实寸 PDF</span>
+          </button>
+        </div>
+
+        <!-- Hidden Owner / Seller-Only Quick Row (?mode=seller or Owner Permanent Pass) -->
+        <div v-if="license.isSellerMode.value && lastResult" class="owner-seller-row">
+          <span class="owner-row-tag">👑 店主专属</span>
+          <button class="studio-btn small" :disabled="isExporting" @click="handleExpressExport('xhs')">
+            小红书淡水印版
+          </button>
+          <button class="studio-btn small" :disabled="isExporting" @click="handleExpressExport('triptych')">
+            三联对比图
+          </button>
+          <button class="studio-btn small" :disabled="isExporting" @click="handleExpressExport('preview')">
+            隐色号预览
           </button>
         </div>
 
         <button class="studio-btn full-workbench-btn" @click="handleSendToWorkbench">
           <AppIcon name="brush" :size="14" />
-          {{ lastResult ? '导入专业工作台手修细节 / 逐行摆豆 →' : '进入专业工作台手绘 / 看历史 →' }}
+          {{ lastResult ? '进入专业精修手改细节 / 逐行摆豆 →' : '进入专业精修画板 / 查看历史 →' }}
         </button>
       </section>
     </div>
@@ -771,6 +841,24 @@ onBeforeUnmount(() => {
   border-color: rgba(88, 129, 107, 0.45);
   background: rgba(88, 129, 107, 0.14);
   color: #366a50;
+}
+
+.owner-seller-row {
+  margin-top: 8px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  background: rgba(217, 111, 73, 0.08);
+  border: 1px dashed rgba(217, 111, 73, 0.35);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.owner-row-tag {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--accent);
 }
 
 .header-right {

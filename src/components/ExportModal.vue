@@ -110,6 +110,30 @@ function buildConfig(): BlueprintExportConfig {
   }
 }
 
+async function handleMeltedBeadExport() {
+  if (!license.requirePro('真实烫豆效果图导出')) return
+  isBusy.value = true
+  try {
+    const cfg = buildConfig()
+    cfg.renderStyle = 'bead'
+    cfg.showCodes = false
+    const res = await exportFullBlueprintPng(cfg)
+    store.openExportPreview({
+      blob: res.blob,
+      filename: res.filename.replace(/\.png$/i, '_真实烫豆图.png'),
+      title: `${store.title.value}（真实烫豆效果图）`,
+      width: res.width,
+      height: res.height
+    })
+    store.showToast('已生成真实烫豆效果图（支持长按保存）', 'success')
+    void store.saveCurrentToHistory('auto-export', true)
+  } catch (err) {
+    store.showToast(err instanceof Error ? err.message : '烫豆效果图导出失败', 'warning')
+  } finally {
+    isBusy.value = false
+  }
+}
+
 async function handleClientPreviewExport() {
   isBusy.value = true
   try {
@@ -117,41 +141,41 @@ async function handleClientPreviewExport() {
     store.openExportPreview({
       blob: res.blob,
       filename: res.filename,
-      title: `${store.title.value}（客户预览图）`,
+      title: `${store.title.value}（防盗效果预览图）`,
       width: res.width,
       height: res.height
     })
-    store.showToast('已生成「防白嫖客户预览图」（隐色号 + 烫豆模拟 + 高浓水印）', 'success')
+    store.showToast('已生成防盗水印预览图（隐色号 + 真实烫豆 + 高浓水印）', 'success')
   } catch (err) {
-    store.showToast(err instanceof Error ? err.message : '客户预览图导出失败', 'warning')
+    store.showToast(err instanceof Error ? err.message : '预览图导出失败', 'warning')
   } finally {
     isBusy.value = false
   }
 }
 
 async function handleCleanDeliveryExport() {
-  if (!license.requirePro('闲鱼无水印交付版高清原图')) return
+  if (!license.requirePro('无水印高清原图导出')) return
   isBusy.value = true
   try {
     const res = await exportCleanDeliveryPng(buildConfig())
     store.openExportPreview({
       blob: res.blob,
       filename: res.filename,
-      title: `${store.title.value}（无水印交付版）`,
+      title: `${store.title.value}（纯净无水印版）`,
       width: res.width,
       height: res.height
     })
-    store.showToast('已生成「付费交付无水印图」（已自动去除水印）', 'success')
+    store.showToast('已生成纯净无水印高清图纸（已自动关闭水印）', 'success')
     void store.saveCurrentToHistory('auto-export', true)
   } catch (err) {
-    store.showToast(err instanceof Error ? err.message : '交付图导出失败', 'warning')
+    store.showToast(err instanceof Error ? err.message : '导出失败', 'warning')
   } finally {
     isBusy.value = false
   }
 }
 
 async function handleXhsShareExport() {
-  if (!license.requirePro('小红书分享版自定义水印图')) return
+  if (!license.requirePro('小红书淡水印分享版')) return
   isBusy.value = true
   try {
     const res = await exportXhsSharePng(buildConfig())
@@ -162,7 +186,7 @@ async function handleXhsShareExport() {
       width: res.width,
       height: res.height
     })
-    store.showToast('已生成「小红书分享版」（自动带 12% 淡水印署名防盗）', 'success')
+    store.showToast('已生成小红书分享版（自动带 12% 淡水印署名防盗）', 'success')
     void store.saveCurrentToHistory('auto-export', true)
   } catch (err) {
     store.showToast(err instanceof Error ? err.message : '小红书版导出失败', 'warning')
@@ -172,7 +196,7 @@ async function handleXhsShareExport() {
 }
 
 async function handleXianyuTriptychExport() {
-  if (!license.requirePro('闲鱼三联对比主图')) return
+  if (!license.requirePro('三联对比展示图')) return
   isBusy.value = true
   try {
     let refImg: HTMLImageElement | null = null
@@ -196,11 +220,11 @@ async function handleXianyuTriptychExport() {
     store.openExportPreview({
       blob: res.blob,
       filename: res.filename,
-      title: `${store.title.value}（闲鱼展示主图）`,
+      title: `${store.title.value}（三联对比展示图）`,
       width: res.width,
       height: res.height
     })
-    store.showToast('已生成闲鱼展示主图（支持长按直接保存）', 'success')
+    store.showToast('已生成三联对比展示图（支持长按直接保存）', 'success')
   } catch (err) {
     store.showToast(err instanceof Error ? err.message : '三联展示图导出失败', 'warning')
   } finally {
@@ -465,89 +489,51 @@ async function handlePurePixelExport() {
           </div>
         </div>
 
-        <!-- Card 0: 3 One-Click Commercial Modes (Xianyu Preview / Xianyu Clean / XHS Share) -->
-        <div class="export-card xianyu-card">
-          <div class="export-card-head">
-            <div>
-              <h4>
-                🔥 接单 & 运营 3 大一键出图模式（防手滑发错图）
-              </h4>
-              <p>
-                <strong>1) 闲鱼防白嫖预览图</strong>（真实烫豆 + 隐色号 + 高浓斜铺水印，免费无限出）；<strong>2) 闲鱼无水印交付版</strong>（自动去水印 + 完整高清色号表）；<strong>3) 小红书分享版</strong>（自动带 12% 淡水印署名防盗）。
-              </p>
-            </div>
-          </div>
-          <div class="xianyu-actions">
-            <button
-              class="studio-btn primary"
-              :disabled="isBusy"
-              @click="handleClientPreviewExport"
-            >
-              <AppIcon name="sparkle" :size="14" /> 闲鱼防白嫖预览图（免费）
-            </button>
-            <button
-              class="studio-btn sage"
-              :disabled="isBusy"
-              @click="handleCleanDeliveryExport"
-            >
-              <AppIcon name="download" :size="14" /> 闲鱼无水印交付版
-              <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
-            </button>
-            <button
-              class="studio-btn"
-              :disabled="isBusy"
-              @click="handleXhsShareExport"
-            >
-              <AppIcon name="download" :size="14" /> 小红书分享版(淡水印)
-              <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
-            </button>
-            <button
-              class="studio-btn"
-              :disabled="isBusy"
-              @click="handleXianyuTriptychExport"
-            >
-              <AppIcon name="image" :size="14" /> 拼闲鱼三联主图
-              <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Card 1: Full Ultra-HD Blueprint (Unsplit) -->
+        <!-- Card 1: Full Ultra-HD Blueprint / Mirror / Melted Bead -->
         <div class="export-card featured">
           <div class="export-card-head">
             <div>
               <h4>
-                1. 整图直出（不分板 · 单张超清图纸 PNG）
+                1. 高清整图导出（带色号 + 底部耗材清单）
                 <span class="tile-badge active">推荐直接下载</span>
               </h4>
               <p>
-                直接生成单张完整超清图纸（不拆分拼板，最高支持 208×208 放大后每个格子色号依然锐利），包含标题栏、{{ store.brandSystem.value }}
+                一键生成单张完整超清图纸（最高 208×208 放大后每格色号依然锐利），包含标题栏、{{ store.brandSystem.value }}
                 {{ store.paletteKit.value }}色标识、四向坐标标尺、10格基准线及底部色号用量统计表。
               </p>
               <label class="opt-check" style="margin-top: 8px">
                 <input type="checkbox" v-model="exportShowSplitLines" />
-                <span>在整图上额外显示拼板分界红虚线（不勾则为纯净不分板整图）</span>
+                <span>在整图上额外显示拼板分界红虚线（不勾则为纯净整图）</span>
               </label>
             </div>
-            <div class="full-export-actions">
-              <button
-                class="studio-btn primary"
-                :disabled="isBusy"
-                @click="handleFullExport(false)"
-              >
-                <AppIcon name="download" :size="14" /> 导出普通整图
-                <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
-              </button>
-              <button
-                class="studio-btn sage"
-                :disabled="isBusy"
-                title="一键导出左右镜像版整图 PNG（不改动原画布，适合烫豆翻面）"
-                @click="handleFullExport(true)"
-              >
-                <AppIcon name="flip-h" :size="14" /> 导出镜像整图
-                <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
-              </button>
-            </div>
+          </div>
+          <div class="xianyu-actions" style="margin-top: 10px">
+            <button
+              class="studio-btn primary"
+              :disabled="isBusy"
+              @click="handleFullExport(false)"
+            >
+              <AppIcon name="download" :size="14" /> 高清带色号整图
+              <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
+            </button>
+            <button
+              class="studio-btn sage"
+              :disabled="isBusy"
+              title="一键导出左右镜像版整图 PNG（不改动原画布，适合烫豆翻面）"
+              @click="handleFullExport(true)"
+            >
+              <AppIcon name="flip-h" :size="14" /> 左右镜像图纸
+              <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
+            </button>
+            <button
+              class="studio-btn"
+              :disabled="isBusy"
+              title="导出仿真真实烫豆质感大图（隐藏格内色号，适合看成品效果）"
+              @click="handleMeltedBeadExport"
+            >
+              <AppIcon name="sparkle" :size="14" /> 真实烫豆效果图
+              <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
+            </button>
           </div>
         </div>
 
@@ -672,6 +658,50 @@ async function handlePurePixelExport() {
                 <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
               </button>
             </div>
+          </div>
+        </div>
+
+        <!-- Hidden Owner / Seller-Only Mode (?mode=seller or Owner Permanent Pass) -->
+        <div v-if="license.isSellerMode.value" class="export-card xianyu-card">
+          <div class="export-card-head">
+            <div>
+              <h4>
+                👑 店主专属运营导出（仅店主可见，普通玩家页面完全隐藏）
+              </h4>
+              <p>
+                专供店主日常做小红书图文或展示使用：一键生成小红书淡水印版、三联对比展示图、隐色号防盗预览图与纯净无水印图。
+              </p>
+            </div>
+          </div>
+          <div class="xianyu-actions">
+            <button
+              class="studio-btn primary"
+              :disabled="isBusy"
+              @click="handleXhsShareExport"
+            >
+              <AppIcon name="download" :size="14" /> 小红书淡水印分享版
+            </button>
+            <button
+              class="studio-btn sage"
+              :disabled="isBusy"
+              @click="handleXianyuTriptychExport"
+            >
+              <AppIcon name="image" :size="14" /> 三联对比展示图
+            </button>
+            <button
+              class="studio-btn"
+              :disabled="isBusy"
+              @click="handleClientPreviewExport"
+            >
+              <AppIcon name="sparkle" :size="14" /> 隐色号水印预览图
+            </button>
+            <button
+              class="studio-btn"
+              :disabled="isBusy"
+              @click="handleCleanDeliveryExport"
+            >
+              <AppIcon name="download" :size="14" /> 强制去水印纯净图
+            </button>
           </div>
         </div>
       </div>

@@ -9,7 +9,8 @@
  *   PB30-XXXX-XXXX-XXXX   (30-day monthly pass)
  */
 
-export type LicenseTier = '1D' | '3D' | '7D' | '30D'
+export type PublicLicenseTier = '1D' | '3D' | '7D' | '30D'
+export type LicenseTier = PublicLicenseTier | 'OWNER'
 
 export interface LicenseTierMeta {
   tier: LicenseTier
@@ -65,18 +66,31 @@ export const LICENSE_TIERS: readonly LicenseTierMeta[] = [
   }
 ] as const
 
+export const OWNER_TIER_META: LicenseTierMeta = {
+  tier: 'OWNER',
+  prefix: 'PBYY',
+  days: 36500,
+  label: '店主永久权限',
+  shortLabel: '店主永久',
+  maxDevices: 99,
+  suggestedPrice: '店主自用',
+  badge: '永久免过期'
+}
+
 export const TIER_MAP: Record<LicenseTier, LicenseTierMeta> = {
   '1D': LICENSE_TIERS[0],
   '3D': LICENSE_TIERS[1],
   '7D': LICENSE_TIERS[2],
-  '30D': LICENSE_TIERS[3]
+  '30D': LICENSE_TIERS[3],
+  OWNER: OWNER_TIER_META
 }
 
 const PREFIX_TO_TIER: Record<string, LicenseTier> = {
   PB1D: '1D',
   PB3D: '3D',
   PB7D: '7D',
-  PB30: '30D'
+  PB30: '30D',
+  PBYY: 'OWNER'
 }
 
 // 32-char unambiguous alphabet (omits 0, 1, I, O)
@@ -291,7 +305,7 @@ export function generateSignedCardKey(tier: LicenseTier): string {
 }
 
 export function generateBatchSignedKeys(tier: LicenseTier, count: number): string[] {
-  const safeCount = Math.max(1, Math.min(500, Math.round(count)))
+  const safeCount = Math.max(1, Math.min(2000, Math.round(count)))
   const set = new Set<string>()
   let guard = 0
   while (set.size < safeCount && guard < safeCount * 10) {

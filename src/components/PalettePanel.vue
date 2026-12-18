@@ -9,9 +9,11 @@ import {
 } from '../data/beadPalette'
 import { BRAND_SYSTEMS, formatBrandCode } from '../data/brandMapping'
 import { useStudioStore } from '../composables/useStudioStore'
+import { useLicense } from '../composables/useLicense'
 import AppIcon from './AppIcon.vue'
 
 const store = useStudioStore()
+const license = useLicense()
 
 const searchQuery = ref('')
 const selectedCategory = ref<BeadCategory | 'ALL'>('ALL')
@@ -138,6 +140,11 @@ function onPickSwatch(code: string) {
   }
 }
 
+function toggleStockEditMode() {
+  if (!stockEditMode.value && !license.requirePro('标缺货自动避色')) return
+  stockEditMode.value = !stockEditMode.value
+}
+
 function toggleEyedropperTool() {
   store.activeTool.value = store.activeTool.value === 'eyedropper' ? 'brush' : 'eyedropper'
 }
@@ -249,9 +256,10 @@ function toggleEyedropperTool() {
         class="stock-toggle-btn"
         :class="{ active: stockEditMode, hasCount: store.outOfStockCodes.value.size > 0 }"
         title="开启后点击色块即可标记/取消「缺货」，转图与平替推荐将自动避开缺货豆"
-        @click="stockEditMode = !stockEditMode"
+        @click="toggleStockEditMode"
       >
         {{ stockEditMode ? '完成缺货' : '标缺货' }}
+        <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
         <span v-if="store.outOfStockCodes.value.size > 0" class="mono">({{ store.outOfStockCodes.value.size }})</span>
       </button>
     </div>

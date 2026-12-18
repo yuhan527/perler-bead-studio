@@ -19,6 +19,8 @@ export interface ActiveLicenseInfo {
   activatedAt: number
   expiresAt: number
   mode: 'offline' | 'cloud'
+  isPermanent?: boolean
+  isOwner?: boolean
   boundDevices?: number
   maxDevices?: number
 }
@@ -239,6 +241,7 @@ export function getEffectiveNow(state: PersistedLicenseState): number {
 export function isLicenseCurrentlyActive(state: PersistedLicenseState): boolean {
   const lic = state.activeLicense
   if (!lic) return false
+  if (lic.isPermanent || lic.tier === 'OWNER') return true
   return lic.expiresAt > getEffectiveNow(state)
 }
 
@@ -252,8 +255,8 @@ export async function activateCardKey(rawInput: string): Promise<ActivationResul
   const now = getEffectiveNow(state)
   const keyHash = sha256Hex(`key:${verify.normalizedKey}`).slice(0, 24)
 
-  // Cloud verification mode (when VITE_LICENSE_API_BASE is configured)
-  if (isCloudLicenseEnabled()) {
+  // Cloud verification mode (when VITE_LICENSE_API_BASE is configured; OWNER PBVIP keys also work offline/cloud)
+  if (isCloudLicenseEnabled() && verify.tier !== 'OWNER') {
     try {
       const resp = await fetch(`${getLicenseApiBase()}/activate`, {
         method: 'POST',
@@ -309,44 +312,50 @@ export async function activateCardKey(rawInput: string): Promise<ActivationResul
     }
   }
 
-  // Zero-cost offline signed key verification mode
-  if (state.redeemedKeyHashes.includes(keyHash)) {
+  const isOwnerKey = verify.tier === 'OWNER'
+  if (!isOwnerKey && state.redeemedKeyHashes.includes(keyHash)) {
     return {
       ok: false,
       message: '这张卡密已在本机激活过啦，如需延长有效期请输入一张新的卡密'
     }
   }
 
+  const PERMANENT_TS = 4102444800000 // 2100-01-01
   const baseStart =
     state.activeLicense && state.activeLicense.expiresAt > now
       ? state.activeLicense.expiresAt
       : now
   const addedMs = verify.meta.days * DAY_MS
-  const nextExpiresAt = baseStart + addedMs
+  const nextExpiresAt = isOwnerKey ? PERMANENT_TS : baseStart + addedMs
 
   const nextLic: ActiveLicenseInfo = {
-    keyMasked: maskKey(verify.normalizedKey),
+    keyMasked: isOwnerKey ? 'OWNER-PERMANENT' : maskKey(verify.normalizedKey),
     keyHash,
     tier: verify.tier,
-    activatedAt: state.activeLicense && state.activeLicense.expiresAt > now
-      ? state.activeLicense.activatedAt
-      : now,
+    activatedAt:
+      !isOwnerKey && state.activeLicense && state.activeLicense.expiresAt > now
+        ? state.activeLicense.activatedAt
+        : now,
     expiresAt: nextExpiresAt,
     mode: 'offline',
+    isPermanent: isOwnerKey,
+    isOwner: isOwnerKey,
     maxDevices: verify.meta.maxDevices
   }
 
-  const isRenewal = Boolean(state.activeLicense && state.activeLicense.expiresAt > now)
+  const isRenewal = !isOwnerKey && Boolean(state.activeLicense && state.activeLicense.expiresAt > now)
   saveStateSync({
     deviceId: state.deviceId,
     activeLicense: nextLic,
-    redeemedKeyHashes: [...state.redeemedKeyHashes, keyHash],
+    redeemedKeyHashes: isOwnerKey ? state.redeemedKeyHashes : [...state.redeemedKeyHashes, keyHash],
     lastSeenAt: Math.max(now, Date.now())
   })
 
   return {
     ok: true,
-    message: isRenewal
+    message: isOwnerKey
+      ? '👑 已激活店主永久权限！全功能永久免过期，并已解锁小红书/运营专属工具'
+      : isRenewal
       ? `续费成功！已在原有效期基础上顺延 ${verify.meta.days} 天（${verify.meta.label}）`
       : `激活成功！已解锁全部 PRO 功能，有效期 ${verify.meta.days} 天（${verify.meta.label}）`,
     license: nextLic,
@@ -354,18 +363,19 @@ export async function activateCardKey(rawInput: string): Promise<ActivationResul
   }
 }
 
-export async function activateOwnerSelfPass(days = 30): Promise<ActiveLicenseInfo> {
+export async function activateOwnerSelfPass(): Promise<ActiveLicenseInfo> {
   const state = await hydrateLicenseState()
   const now = Math.max(Date.now(), state.lastSeenAt)
-  const tier: LicenseTier = days >= 30 ? '30D' : days >= 7 ? '7D' : days >= 3 ? '3D' : '1D'
   const lic: ActiveLicenseInfo = {
-    keyMasked: 'OWNER-SELF-PASS',
-    keyHash: `owner_${now}`,
-    tier,
+    keyMasked: 'OWNER-PERMANENT',
+    keyHash: `owner_perm_${now}`,
+    tier: 'OWNER',
     activatedAt: now,
-    expiresAt: now + days * DAY_MS,
+    expiresAt: 4102444800000,
     mode: 'offline',
-    maxDevices: TIER_MAP[tier].maxDevices
+    isPermanent: true,
+    isOwner: true,
+    maxDevices: TIER_MAP.OWNER.maxDevices
   }
   saveStateSync({
     deviceId: state.deviceId,

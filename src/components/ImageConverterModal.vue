@@ -17,7 +17,6 @@ import {
 import { floodFillBFS } from '../utils/drawingAlgorithms'
 import {
   drawWatermarkOnRect,
-  exportCleanDeliveryPng,
   exportClientPreviewPng,
   exportFullBlueprintPng,
   exportXhsSharePng
@@ -629,22 +628,22 @@ function resetColorAdjust() {
 const isExportingDirect = ref(false)
 
 async function handleDirectExportPng(
-  mode: 'normal' | 'mirror' | 'preview' | 'clean' | 'xhs' | 'triptych' = 'normal'
+  mode: 'normal' | 'mirror' | 'bead' | 'preview' | 'xhs' | 'triptych' = 'normal'
 ) {
   if (!lastResult.value) return
-  if (mode !== 'preview') {
-    const label =
-      mode === 'clean'
-        ? '无水印交付高清原图'
-        : mode === 'xhs'
-        ? '小红书自定义水印版'
-        : mode === 'triptych'
-        ? '闲鱼三联对比主图'
-        : mode === 'mirror'
-        ? '镜像超清图纸导出'
-        : '超清完整图纸导出'
-    if (!license.requirePro(label)) return
-  }
+  const label =
+    mode === 'mirror'
+      ? '左右镜像高清图纸导出'
+      : mode === 'bead'
+      ? '真实烫豆效果图导出'
+      : mode === 'xhs'
+      ? '小红书淡水印分享版'
+      : mode === 'triptych'
+      ? '三联对比展示图'
+      : mode === 'preview'
+      ? '防盗水印预览图'
+      : '超清带色号图纸导出'
+  if (!license.requirePro(label)) return
   isExportingDirect.value = true
   try {
     const kit = opts.paletteKit ?? opts.paletteSeries
@@ -656,8 +655,8 @@ async function handleDirectExportPng(
       paletteSeries: opts.paletteSeries,
       paletteKit: kit,
       brandSystem: store.brandSystem.value,
-      renderStyle: store.viewOptions.renderStyle,
-      showCodes: true,
+      renderStyle: mode === 'bead' ? ('bead' as const) : store.viewOptions.renderStyle,
+      showCodes: mode !== 'bead',
       pegboardSize: store.viewOptions.pegboardSize,
       showPegboardLines: false,
       watermark: { ...store.watermark },
@@ -668,13 +667,10 @@ async function handleDirectExportPng(
     let toastMsg = ''
     if (mode === 'preview') {
       res = await exportClientPreviewPng(baseCfg)
-      toastMsg = '已生成「闲鱼防白嫖预览图」（隐色号 + 高浓水印，长按即可发闲鱼）'
-    } else if (mode === 'clean') {
-      res = await exportCleanDeliveryPng(baseCfg)
-      toastMsg = '已生成「闲鱼无水印交付版」（已自动去水印 + 完整高清色号）'
+      toastMsg = '已生成防盗水印效果预览图（隐色号 + 烫豆质感）'
     } else if (mode === 'xhs') {
       res = await exportXhsSharePng(baseCfg)
-      toastMsg = '已生成「小红书分享版」（自动带 12% 淡水印署名防盗）'
+      toastMsg = '已生成小红书分享版（自动带 12% 淡水印署名）'
     } else if (mode === 'triptych') {
       res = await exportXianyuTriptychPng({
         title: store.title.value,
@@ -685,13 +681,16 @@ async function handleDirectExportPng(
         creatorTag: store.watermark.text.trim(),
         sourceImage: loadedImage.value
       })
-      toastMsg = '已生成「闲鱼三联对比主图」（原图 + 真实烫豆 + 色号特写）'
+      toastMsg = '已生成三联对比展示图（原图 + 真实烫豆 + 色号特写）'
+    } else if (mode === 'bead') {
+      res = await exportFullBlueprintPng(baseCfg)
+      toastMsg = '已生成真实烫豆效果图（长按即可保存）'
     } else {
       res = await exportFullBlueprintPng(baseCfg)
       toastMsg =
         mode === 'mirror'
-          ? '已生成镜像版超清图纸（支持长按保存）'
-          : '已生成普通版超清图纸（支持长按保存）'
+          ? '已生成左右镜像版超清图纸（支持长按保存）'
+          : '已生成超清带色号完整图纸（支持长按保存）'
     }
 
     store.openExportPreview({
@@ -748,7 +747,7 @@ onBeforeUnmount(() => {
     <div class="modal-panel converter-modal">
       <div class="modal-header">
         <h3 class="modal-title">
-          <AppIcon name="image" :size="18" /> 图片一键转拼豆图纸引擎 (CIELAB 感知色彩映射)
+          <AppIcon name="image" :size="18" /> 予玥拼好豆 · 照片一键转拼豆图纸
         </h3>
         <button class="studio-btn icon-only" @click="emit('close')">
           <AppIcon name="close" :size="16" />
@@ -1294,46 +1293,64 @@ onBeforeUnmount(() => {
       <div class="modal-footer converter-footer">
         <button class="studio-btn" @click="emit('close')">取消</button>
         <button
-          class="studio-btn preview-shield-btn"
-          :disabled="!lastResult || isExportingDirect"
-          title="闲鱼防白嫖：导出真实烫豆预览图（隐藏所有色号 + 高浓度防盗水印），发给客户确认效果"
-          @click="handleDirectExportPng('preview')"
-        >
-          客户预览图
-        </button>
-        <button
           class="studio-btn sage"
           :disabled="!lastResult || isExportingDirect"
-          title="闲鱼/付费交付：自动关掉水印，导出高清完整带色号原图"
-          @click="handleDirectExportPng('clean')"
+          title="下载带清晰色号与底部耗材表的完整超清图纸"
+          @click="handleDirectExportPng('normal')"
         >
-          无水印交付
+          <AppIcon name="download" :size="14" /> 导出高清图纸
           <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
         </button>
         <button
           class="studio-btn"
           :disabled="!lastResult || isExportingDirect"
-          title="一键拼「原图 + 真实烫豆 + 清晰色号特写」闲鱼三联展示主图"
-          @click="handleDirectExportPng('triptych')"
+          title="导出左右镜像版超清图纸，适合带文字图案或烫豆翻面摆豆"
+          @click="handleDirectExportPng('mirror')"
         >
-          闲鱼三联图
+          <AppIcon name="flip-h" :size="14" /> 镜像图纸
           <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
         </button>
         <button
           class="studio-btn"
           :disabled="!lastResult || isExportingDirect"
-          title="小红书分享版：自动开启 12% 淡水印防盗（使用你填写的昵称，留空则用通用防盗文字）"
-          @click="handleDirectExportPng('xhs')"
+          title="导出真实烫豆模拟质感效果图"
+          @click="handleDirectExportPng('bead')"
         >
-          <AppIcon name="download" :size="14" /> 小红书分享版
+          真实烫豆图
           <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
         </button>
+        <template v-if="license.isSellerMode.value">
+          <button
+            class="studio-btn"
+            :disabled="!lastResult || isExportingDirect"
+            title="店主专属：导出隐色号高浓水印效果预览图"
+            @click="handleDirectExportPng('preview')"
+          >
+            水印预览
+          </button>
+          <button
+            class="studio-btn"
+            :disabled="!lastResult || isExportingDirect"
+            title="店主专属：一键拼原图 + 真实烫豆 + 色号特写三联对比图"
+            @click="handleDirectExportPng('triptych')"
+          >
+            三联图
+          </button>
+          <button
+            class="studio-btn"
+            :disabled="!lastResult || isExportingDirect"
+            title="店主专属：自动开启 12% 淡水印小红书分享版"
+            @click="handleDirectExportPng('xhs')"
+          >
+            小红书版
+          </button>
+        </template>
         <button
           class="studio-btn primary"
           :disabled="!lastResult"
           @click="handleApplyToCanvas"
         >
-          导入画布精修
+          导入画布精修（免费预览）
         </button>
       </div>
     </div>
