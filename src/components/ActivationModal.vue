@@ -13,9 +13,15 @@ const license = useLicense()
 const store = useStudioStore()
 
 const keyInput = ref('')
+const keyInputRef = ref<HTMLInputElement | null>(null)
 const isSubmitting = ref(false)
 const feedbackText = ref('')
 const feedbackType = ref<'error' | 'success' | ''>('')
+
+function onTierInfoClick(label: string, prefix: string) {
+  keyInputRef.value?.focus()
+  store.showToast(`无需手动选择，直接输入 ${prefix} 开头的卡密即自动解锁「${label}」`, 'info')
+}
 
 const formattedPreview = computed(() => normalizeCardKey(keyInput.value))
 
@@ -109,7 +115,7 @@ const proHighlights = [
               店主永久权限已生效 · 全功能与小红书运营工具永久免过期
             </strong>
             <strong v-else-if="license.isPro.value" class="status-tier">
-              {{ license.tierLabel.value }} · {{ license.remainingShort.value }}
+              {{ license.tierLabel.value }} · 剩余 {{ license.remainingDetailed.value }}
             </strong>
             <strong v-else-if="license.isExpired.value" class="status-tier">
               你的历史图纸已完整保留，输入新卡密即可继续下载与使用高级功能
@@ -121,17 +127,19 @@ const proHighlights = [
           <div v-if="license.activeLicense.value" class="status-meta mono">
             <span>卡号：{{ license.activeLicense.value.keyMasked }}</span>
             <span>到期时间：{{ license.expiresAtFormatted.value }}</span>
+            <span v-if="!license.isOwner.value && license.isPro.value">到期自动失效 · 历史图纸永久保留</span>
           </div>
         </div>
 
         <!-- Card Key Redemption Input Box -->
         <div class="redeem-box">
           <label class="redeem-label" for="card-key-input">
-            {{ license.isPro.value ? '输入新卡密续费（剩余天数自动往后顺延）' : '输入 16 位激活卡密' }}
+            {{ license.isPro.value ? '输入新卡密续费（剩余天数自动往后顺延）' : '输入 16 位激活卡密（系统按卡密自动识别天数）' }}
           </label>
           <div class="redeem-row">
             <input
               id="card-key-input"
+              ref="keyInputRef"
               :value="keyInput"
               class="studio-input key-input mono"
               type="text"
@@ -159,19 +167,18 @@ const proHighlights = [
           </div>
         </div>
 
-        <!-- 4 Pure Time-Limited Tiers -->
-        <div class="section-label">支持 4 档纯限时通行证（按需选用，不绑永久）</div>
+        <!-- 4 Pure Time-Limited Tiers (Read-only Legend: auto-detected from card key prefix) -->
+        <div class="section-label">卡密时长自动识别对照（无需手动选择，按输入卡密自动生效，到期自动过期）</div>
         <div class="tier-grid">
           <div
             v-for="t in LICENSE_TIERS"
             :key="t.tier"
             class="tier-card"
-            :class="{ recommended: t.tier === '30D' }"
+            @click="onTierInfoClick(t.label, t.prefix)"
           >
-            <span class="tier-tag">{{ t.badge }}</span>
-            <strong class="tier-name">{{ t.label }}</strong>
             <span class="tier-prefix mono">{{ t.prefix }}-****</span>
-            <span class="tier-desc">有效期 {{ t.days }} 天 · 全功能解锁</span>
+            <strong class="tier-name">{{ t.label }}</strong>
+            <span class="tier-desc">激活后自动计时 {{ t.days }} 天</span>
           </div>
         </div>
 
@@ -360,18 +367,18 @@ const proHighlights = [
 
 .tier-card {
   position: relative;
-  padding: 10px 9px;
-  border-radius: 11px;
-  border: 1px solid var(--border-subtle);
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-subtle);
   background: var(--bg-card-soft);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
+  cursor: pointer;
 }
 
-.tier-card.recommended {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+.tier-card:hover {
+  border-color: var(--border-strong);
 }
 
 .tier-tag {

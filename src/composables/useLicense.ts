@@ -120,6 +120,21 @@ export function useLicense() {
     return `剩 ${mins} 分钟`
   })
 
+  const remainingDetailed = computed(() => {
+    const lic = activeLicense.value
+    if (!lic) return ''
+    if (lic.isPermanent || lic.tier === 'OWNER') return '永久有效（无到期限制）'
+    const ms = remainingMs.value
+    if (ms <= 0) return '已到期'
+    const totalMins = Math.max(1, Math.floor(ms / 60_000))
+    const days = Math.floor(totalMins / (24 * 60))
+    const hours = Math.floor((totalMins % (24 * 60)) / 60)
+    const mins = totalMins % 60
+    if (days > 0) return `${days} 天 ${hours} 小时 ${mins} 分钟`
+    if (hours > 0) return `${hours} 小时 ${mins} 分钟`
+    return `${mins} 分钟`
+  })
+
   const expiresAtFormatted = computed(() => {
     const lic = activeLicense.value
     if (!lic) return ''
@@ -197,6 +212,7 @@ export function useLicense() {
     tierLabel,
     remainingMs,
     remainingShort,
+    remainingDetailed,
     expiresAtFormatted,
     isCloudMode: isCloudLicenseEnabled(),
     showActivationModal,
