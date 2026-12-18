@@ -596,6 +596,7 @@ async function handlePurePixelExport() {
                 @click="handleTileSingleExport(tile)"
               >
                 <AppIcon name="download" :size="13" /> 单独下载
+                <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
               </button>
             </div>
           </div>

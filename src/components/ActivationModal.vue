@@ -23,6 +23,15 @@ function onTierInfoClick(label: string, prefix: string) {
   store.showToast(`无需手动选择，直接输入 ${prefix} 开头的卡密即自动解锁「${label}」`, 'info')
 }
 
+async function copyShopKeyword() {
+  try {
+    await navigator.clipboard.writeText('予玥拼好豆')
+    store.showToast('已复制「予玥拼好豆」，打开闲鱼直接粘贴搜索即可！', 'success')
+  } catch {
+    store.showToast('打开闲鱼直接搜索「予玥拼好豆」即可获取卡密 ✨', 'info')
+  }
+}
+
 const formattedPreview = computed(() => normalizeCardKey(keyInput.value))
 
 function onKeyInput(e: Event) {
@@ -161,6 +170,14 @@ const proHighlights = [
           </div>
           <div v-if="feedbackText" class="feedback-msg" :class="feedbackType">
             {{ feedbackText }}
+          </div>
+          <div class="buy-guide-bar">
+            <span>
+              还没有激活码？去闲鱼搜<strong>「予玥拼好豆」</strong>，拍下 24 小时自动秒发卡密 ✨
+            </span>
+            <button type="button" class="copy-shop-btn" @click="copyShopKeyword">
+              复制店名
+            </button>
           </div>
           <div class="redeem-tips">
             首次激活才开始倒计时 · 续费天数自动叠加 · 到期后本地历史图纸永久保留不删
@@ -349,6 +366,36 @@ const proHighlights = [
   margin-top: 8px;
   font-size: 11.5px;
   color: var(--text-muted);
+}
+
+.buy-guide-bar {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, rgba(255, 214, 102, 0.2), rgba(217, 111, 73, 0.12));
+  border: 1px solid rgba(217, 111, 73, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.buy-guide-bar strong {
+  color: var(--accent-hover);
+}
+
+.copy-shop-btn {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .section-label {

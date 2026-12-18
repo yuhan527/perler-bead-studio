@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { BrandSystem, PaletteKit } from './types/bead'
+import { PALETTE_KIT_OPTIONS } from './data/beadPalette'
+import { BRAND_SYSTEMS } from './data/brandMapping'
 import { useStudioStore } from './composables/useStudioStore'
 import TopToolbar from './components/TopToolbar.vue'
 import LeftToolbox from './components/LeftToolbox.vue'
@@ -94,12 +97,21 @@ watch(
         @open-help="showHelpModal = true"
       />
 
-      <!-- Mobile Quick Return Banner to Express Mode -->
+      <!-- Mobile Quick Return Banner to Express Mode + Always-Visible Status & Help -->
       <div v-if="isMobileViewport" class="mobile-mode-strip">
         <button class="mode-tab-btn" @click="mobileExpressMode = true">
           ⚡ 切回极速转图
         </button>
-        <span class="mode-tab-active">🎨 专业精修（手修像素）</span>
+        <div class="mobile-strip-right">
+          <button
+            class="strip-status-btn"
+            :class="{ active: license.isPro.value }"
+            @click="license.openActivationModal()"
+          >
+            {{ license.isOwner.value ? '👑 永久' : license.isPro.value ? license.remainingShort.value : '未激活' }}
+          </button>
+          <button class="strip-help-btn" @click="showHelpModal = true">帮助</button>
+        </div>
       </div>
 
     <main class="studio-workspace">
@@ -236,6 +248,27 @@ watch(
 
         <div class="mobile-sheet-body">
           <div v-if="mobileSheet === 'tools'" class="mobile-tools-wrap">
+            <div class="mobile-quick-palette">
+              <span class="mobile-qp-label">色卡切换</span>
+              <select
+                class="studio-input mobile-qp-select"
+                :value="store.brandSystem.value"
+                aria-label="拼豆品牌色号"
+                @change="store.setBrandSystem(($event.target as HTMLSelectElement).value as BrandSystem)"
+              >
+                <option v-for="b in BRAND_SYSTEMS" :key="b" :value="b">{{ b }}色号</option>
+              </select>
+              <select
+                class="studio-input mobile-qp-select mono"
+                :value="store.paletteKit.value"
+                aria-label="拼豆套装色数"
+                @change="store.setPaletteKit(($event.target as HTMLSelectElement).value as PaletteKit)"
+              >
+                <option v-for="k in PALETTE_KIT_OPTIONS" :key="k.value" :value="k.value">
+                  {{ k.short }}
+                </option>
+              </select>
+            </div>
             <div class="mobile-title-edit">
               <span>图纸标题</span>
               <input
@@ -331,6 +364,40 @@ watch(
 .mode-tab-active {
   color: var(--text-muted);
   font-weight: 600;
+}
+
+.mobile-strip-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.strip-status-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  border: 1px solid rgba(217, 111, 73, 0.45);
+  background: rgba(217, 111, 73, 0.14);
+  color: var(--accent-hover);
+}
+
+.strip-status-btn.active {
+  border-color: rgba(88, 129, 107, 0.45);
+  background: rgba(88, 129, 107, 0.14);
+  color: #366a50;
+}
+
+.strip-help-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card-soft);
+  color: var(--text-secondary);
 }
 
 .studio-workspace {
@@ -600,6 +667,31 @@ watch(
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+
+  .mobile-quick-palette {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--bg-card-soft);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .mobile-qp-label {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .mobile-qp-select {
+    flex: 1;
+    min-width: 0;
+    height: 30px;
+    padding: 0 6px;
+    font-size: 12px;
   }
 
   .mobile-title-edit {
