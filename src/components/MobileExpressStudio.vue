@@ -449,7 +449,7 @@ onBeforeUnmount(() => {
     <header class="express-header studio-card">
       <div class="express-brand">
         <span class="brand-dot" />
-        <strong>极速转图 · 接单版</strong>
+        <strong>极速转图</strong>
       </div>
       <div class="header-right">
         <button class="studio-btn small" @click="emit('open-history')">
@@ -676,18 +676,25 @@ onBeforeUnmount(() => {
 <style scoped>
 .express-shell {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-height: 0;
+  overflow-x: hidden;
 }
 
 .express-header {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 10px;
+  gap: 6px;
+  padding: 7px 9px;
   border-radius: 14px;
   flex-shrink: 0;
 }
@@ -695,34 +702,42 @@ onBeforeUnmount(() => {
 .express-brand {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 13.5px;
+  gap: 6px;
+  font-size: 13px;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .brand-dot {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   background: var(--accent);
   border: 3px solid var(--accent-soft);
+  flex-shrink: 0;
 }
 
 .header-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 .studio-btn.small {
-  height: 30px;
-  padding: 0 9px;
-  font-size: 11.5px;
+  height: 29px;
+  padding: 0 8px;
+  font-size: 11px;
 }
 
 .express-scroll {
   flex: 1;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -730,18 +745,30 @@ onBeforeUnmount(() => {
 }
 
 .express-card {
-  padding: 12px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 11px;
   border-radius: 16px;
   display: flex;
   flex-direction: column;
   gap: 9px;
+  overflow: hidden;
 }
 
 .step-head {
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 13px;
+  font-size: 12.5px;
+  min-width: 0;
+}
+
+.step-head strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .step-num {
@@ -775,22 +802,30 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 5px;
+  width: 100%;
 }
 
 .kit-pill-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 5px;
+  width: 100%;
 }
 
 .cap-pill {
+  width: 100%;
+  min-width: 0;
   height: 32px;
+  padding: 0 2px;
   border-radius: 9px;
   border: 1.5px solid var(--border-subtle);
   background: var(--bg-card-soft);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   transition: all 0.12s ease;
 }
 
@@ -955,19 +990,23 @@ onBeforeUnmount(() => {
 .export-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 7px;
+  width: 100%;
 }
 
 .exp-big-btn {
+  width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 3px;
-  padding: 10px 11px;
+  padding: 9px 10px;
   border-radius: 12px;
   border: 1.5px solid var(--border-subtle);
   text-align: left;
   transition: transform 0.12s ease;
+  word-break: break-word;
 }
 
 .exp-big-btn:disabled {
@@ -976,11 +1015,13 @@ onBeforeUnmount(() => {
 }
 
 .exp-big-btn strong {
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 1.3;
 }
 
 .exp-big-btn span {
   font-size: 10px;
+  line-height: 1.3;
   opacity: 0.85;
 }
 
@@ -1010,7 +1051,14 @@ onBeforeUnmount(() => {
 
 .full-workbench-btn {
   width: 100%;
-  height: 38px;
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 38px;
+  padding: 8px 10px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.3;
   justify-content: center;
   font-weight: 700;
 }

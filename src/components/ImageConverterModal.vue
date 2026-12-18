@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import type { ConvertOptions } from '../types/bead'
-import { getBeadByCode } from '../data/beadPalette'
+import type { ConvertOptions, PaletteKit } from '../types/bead'
+import { PALETTE_KIT_OPTIONS, getBeadByCode } from '../data/beadPalette'
 import { useStudioStore } from '../composables/useStudioStore'
 import { rgbToHex } from '../utils/colorScience'
 import {
@@ -544,6 +544,11 @@ function clearAllHollows() {
   runConversionNow()
 }
 
+function selectConverterKit(kit: PaletteKit) {
+  opts.paletteKit = kit
+  opts.paletteSeries = kit === '291' ? '291' : '221'
+}
+
 function runConversionNow() {
   const img = loadedImage.value
   if (!img) return
@@ -551,7 +556,7 @@ function runConversionNow() {
   const t0 = performance.now()
   const res = convertImageToBeadGrid(img, {
     ...opts,
-    paletteKit: opts.paletteSeries === store.paletteSeries.value ? store.paletteKit.value : opts.paletteSeries,
+    paletteKit: opts.paletteKit ?? opts.paletteSeries,
     excludedCodes: Array.from(store.outOfStockCodes.value)
   })
 
@@ -627,8 +632,7 @@ async function handleDirectExportPng(
   if (!lastResult.value) return
   isExportingDirect.value = true
   try {
-    const kit =
-      opts.paletteSeries === store.paletteSeries.value ? store.paletteKit.value : opts.paletteSeries
+    const kit = opts.paletteKit ?? opts.paletteSeries
     const baseCfg = {
       title: store.title.value,
       width: lastResult.value.width,
@@ -701,8 +705,9 @@ async function handleDirectExportPng(
 
 function handleApplyToCanvas() {
   if (!lastResult.value) return
-  if (store.paletteSeries.value !== opts.paletteSeries) {
-    store.setPaletteSeries(opts.paletteSeries)
+  const chosenKit = opts.paletteKit ?? opts.paletteSeries
+  if (store.paletteKit.value !== chosenKit) {
+    store.setPaletteKit(chosenKit)
   }
   store.excludeSpecialEffects.value = opts.excludeSpecialEffects
   const refDataUrl = loadedImage.value
@@ -1051,24 +1056,10 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <!-- Palette Lock & CIELAB Algorithm -->
+            <!-- Palette Lock (All 8 Starter Kits) & CIELAB Algorithm -->
             <div class="ctrl-box">
-              <div class="ctrl-title">CIELAB 色彩匹配与色库锁定</div>
-              <div class="row-between">
-                <div class="pill-toggle">
-                  <button
-                    :class="{ active: opts.paletteSeries === '221' }"
-                    @click="opts.paletteSeries = '221'"
-                  >
-                    标准 221色
-                  </button>
-                  <button
-                    :class="{ active: opts.paletteSeries === '291' }"
-                    @click="opts.paletteSeries = '291'"
-                  >
-                    全量 291色
-                  </button>
-                </div>
+              <div class="ctrl-title">
+                <span>CIELAB 色彩匹配与 8 档色库锁定</span>
                 <div class="pill-toggle">
                   <button
                     :class="{ active: opts.deltaEMetric === 'ciede2000' }"
@@ -1083,6 +1074,17 @@ onBeforeUnmount(() => {
                     CIE76
                   </button>
                 </div>
+              </div>
+              <div class="kit-8-grid">
+                <button
+                  v-for="k in PALETTE_KIT_OPTIONS"
+                  :key="k.value"
+                  class="mini-chip mono"
+                  :class="{ active: (opts.paletteKit ?? opts.paletteSeries) === k.value }"
+                  @click="selectConverterKit(k.value)"
+                >
+                  {{ k.short }}
+                </button>
               </div>
 
               <label class="ctrl-check">
@@ -1235,7 +1237,7 @@ onBeforeUnmount(() => {
                     type="range"
                     min="0.04"
                     max="0.40"
-                    step="0.02"
+                    step="0.01"
                     v-model.number="store.watermark.opacity"
                   />
                   <span class="mono val">{{ Math.round(store.watermark.opacity * 100) }}%</span>
@@ -1802,6 +1804,17 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.kit-8-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.kit-8-grid .mini-chip {
+  justify-content: center;
+  width: 100%;
 }
 
 .ctrl-check {

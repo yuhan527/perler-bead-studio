@@ -153,7 +153,7 @@ export function defaultWatermarkOptions(): WatermarkOptions {
     enabled: true,
     text: '予玥·小红书',
     mode: 'tile',
-    opacity: 0.11,
+    opacity: 0.12,
     size: 'sm'
   }
 }

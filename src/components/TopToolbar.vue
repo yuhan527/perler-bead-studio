@@ -266,6 +266,7 @@ async function onJsonFileSelected(e: Event) {
       >
         <AppIcon :name="store.theme.value === 'light' ? 'moon' : 'sun'" :size="15" />
       </button>
+      <span class="mobile-scroll-cue" aria-hidden="true">›</span>
     </div>
   </header>
 </template>
@@ -408,6 +409,10 @@ async function onJsonFileSelected(e: Event) {
   font-weight: 700;
 }
 
+.mobile-scroll-cue {
+  display: none;
+}
+
 @media (max-width: 1240px) {
   .brand-sub,
   .lock-label {
@@ -420,13 +425,35 @@ async function onJsonFileSelected(e: Event) {
 
 @media (max-width: 860px) {
   .top-toolbar {
-    min-height: 46px;
-    padding: 6px 10px;
-    gap: 6px;
+    position: relative;
+    width: 100%;
+    max-width: 100%;
+    min-height: 44px;
+    padding: 5px 22px 5px 8px;
+    gap: 5px;
     border-radius: 14px;
     flex-wrap: nowrap;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
+  }
+
+  .mobile-scroll-cue {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: sticky;
+    right: -22px;
+    top: 0;
+    width: 22px;
+    height: 30px;
+    margin-left: -4px;
+    flex-shrink: 0;
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--accent);
+    background: linear-gradient(90deg, transparent 0%, var(--bg-card) 45%);
+    pointer-events: none;
   }
 
   .top-toolbar::-webkit-scrollbar {

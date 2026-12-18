@@ -219,9 +219,13 @@ function ensureOffscreenBase(dirtyIndices: number[] | null) {
 
 function syncCanvasResolution(canvas: HTMLCanvasElement | null): CanvasRenderingContext2D | null {
   if (!canvas) return null
+  const cssW = Math.max(1, Math.round(canvas.clientWidth || viewportRef.value?.clientWidth || viewW.value))
+  const cssH = Math.max(1, Math.round(canvas.clientHeight || viewportRef.value?.clientHeight || viewH.value))
+  if (viewW.value !== cssW) viewW.value = cssW
+  if (viewH.value !== cssH) viewH.value = cssH
   const dpr = window.devicePixelRatio || 1
-  const targetW = Math.max(1, Math.round(viewW.value * dpr))
-  const targetH = Math.max(1, Math.round(viewH.value * dpr))
+  const targetW = Math.max(1, Math.round(cssW * dpr))
+  const targetH = Math.max(1, Math.round(cssH * dpr))
   if (canvas.width !== targetW || canvas.height !== targetH) {
     canvas.width = targetW
     canvas.height = targetH
@@ -931,6 +935,11 @@ function scheduleTextRenderDebounced(clearImmediately = false) {
 
 // ==================== Viewport Fit & Zoom Helpers ====================
 function fitToScreen() {
+  const el = viewportRef.value
+  if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+    viewW.value = Math.round(el.clientWidth)
+    viewH.value = Math.round(el.clientHeight)
+  }
   const padLeft = store.viewOptions.showRulers ? BOARD_RULER_SIDE + 20 : 24
   const padTop = store.viewOptions.showRulers ? BOARD_RULER_TOP + 20 : 24
   const padRight = store.viewOptions.showRulers ? BOARD_RULER_SIDE + 20 : 24
@@ -954,7 +963,10 @@ function fitToScreen() {
   scheduleTextRenderDebounced(true)
 }
 
+let hasUserAdjustedCamera = false
+
 function zoomAtPoint(factor: number, anchorX: number, anchorY: number) {
+  hasUserAdjustedCamera = true
   const oldCs = cellSize.value
   const nextCs = Math.max(MIN_CELL, Math.min(MAX_CELL, oldCs * factor))
   if (Math.abs(nextCs - oldCs) < 0.001) return
@@ -1456,11 +1468,17 @@ onMounted(() => {
     viewW.value = el.clientWidth || 800
     viewH.value = el.clientHeight || 600
     resizeObserver = new ResizeObserver((entries) => {
+      let prevW = viewW.value
+      let prevH = viewH.value
       for (const entry of entries) {
         viewW.value = Math.max(100, Math.round(entry.contentRect.width))
         viewH.value = Math.max(100, Math.round(entry.contentRect.height))
       }
       staticHighlightDirty = true
+      if (!hasUserAdjustedCamera && (Math.abs(viewW.value - prevW) > 12 || Math.abs(viewH.value - prevH) > 12)) {
+        fitToScreen()
+        return
+      }
       scheduleMainRender()
       scheduleOverlayRender()
       scheduleTextRenderDebounced(false)
@@ -1473,6 +1491,10 @@ onMounted(() => {
 
   ensureOffscreenBase(null)
   fitToScreen()
+  // Re-fit on next animation frame after mobile viewport / toolbar layout finishes settling
+  requestAnimationFrame(() => {
+    if (!hasUserAdjustedCamera) fitToScreen()
+  })
 })
 
 onBeforeUnmount(() => {

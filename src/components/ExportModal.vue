@@ -376,7 +376,7 @@ async function handlePurePixelExport() {
                   type="range"
                   min="0.04"
                   max="0.40"
-                  step="0.02"
+                  step="0.01"
                   v-model.number="store.watermark.opacity"
                 />
                 <span class="mono">{{ Math.round(store.watermark.opacity * 100) }}%</span>

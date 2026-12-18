@@ -284,7 +284,7 @@ onMounted(() => {
         <div v-if="filteredRecords.length === 0" class="empty-history">
           <AppIcon name="clock" :size="36" />
           <p v-if="store.historyRecords.value.length === 0">
-            还没有保存的历史图纸，点击上方「将当前画布存入历史」，或在转图/导出后自动记录在这里。
+            还没有保存的历史图纸，点击上方「存当前画布」，或在转图/导出后自动记录在这里。
           </p>
           <p v-else>没有找到匹配“{{ searchQuery }}”的历史图纸。</p>
         </div>

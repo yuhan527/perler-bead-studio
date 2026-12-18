@@ -277,12 +277,14 @@ watch(
 <style scoped>
 .studio-shell {
   width: 100%;
+  max-width: 100vw;
   height: 100%;
   padding: 10px;
   display: flex;
   flex-direction: column;
   gap: 10px;
   background: var(--bg-app);
+  overflow-x: hidden;
 }
 
 .mobile-mode-strip {
