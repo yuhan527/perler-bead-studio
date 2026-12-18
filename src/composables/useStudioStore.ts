@@ -178,11 +178,9 @@ function createStudioStore() {
     ...(savedDraft?.viewOptions ?? {})
   })
 
-  const savedWmText = savedDraft?.watermark?.text?.trim() ?? ''
-  const isCustomSavedWm = Boolean(savedWmText) && savedWmText !== '小红书 @予玥'
   const watermark = reactive<WatermarkOptions>({
     ...defaultWatermarkOptions(),
-    ...(isCustomSavedWm ? savedDraft?.watermark : {})
+    ...(savedDraft?.watermark ?? {})
   })
 
   const theme = ref<ThemeMode>(detectInitialTheme())

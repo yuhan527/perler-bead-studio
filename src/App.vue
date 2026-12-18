@@ -11,6 +11,7 @@ import ImageConverterModal from './components/ImageConverterModal.vue'
 import ExportModal from './components/ExportModal.vue'
 import ExportResultModal from './components/ExportResultModal.vue'
 import HistoryModal from './components/HistoryModal.vue'
+import HelpModal from './components/HelpModal.vue'
 import MobileExpressStudio from './components/MobileExpressStudio.vue'
 import AppIcon from './components/AppIcon.vue'
 
@@ -20,6 +21,7 @@ const showResizeModal = ref(false)
 const showConverterModal = ref(false)
 const showExportModal = ref(false)
 const showHistoryModal = ref(false)
+const showHelpModal = ref(false)
 
 // Mobile Express Mode: opens cleanly on mobile (<= 860px) for 1-minute order fulfillment;
 // users can switch freely between "极速转图" and "专业工作台" at any time!
@@ -75,6 +77,7 @@ watch(
       v-if="isMobileViewport && mobileExpressMode"
       @switch-studio="mobileExpressMode = false"
       @open-history="showHistoryModal = true"
+      @open-help="showHelpModal = true"
     />
 
     <template v-else>
@@ -83,6 +86,7 @@ watch(
         @open-converter="showConverterModal = true"
         @open-export="showExportModal = true"
         @open-history="showHistoryModal = true"
+        @open-help="showHelpModal = true"
       />
 
       <!-- Mobile Quick Return Banner to Express Mode -->
@@ -259,6 +263,7 @@ watch(
       @close="store.closeExportPreview()"
     />
     <HistoryModal v-if="showHistoryModal" @close="showHistoryModal = false" />
+    <HelpModal v-if="showHelpModal" @close="showHelpModal = false" />
 
     <!-- Floating Toast Notifications -->
     <div class="toast-stack" aria-live="polite">

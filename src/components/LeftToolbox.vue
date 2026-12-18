@@ -324,7 +324,7 @@ const symmetryOptions: Array<{ id: SymmetryMode; label: string }> = [
           class="studio-input wm-quick-input"
           type="text"
           maxlength="40"
-          placeholder="予玥·小红书"
+          placeholder="输入你的昵称/水印（如 @你的小红书）"
         />
         <div class="pill-toggle full-pill">
           <button

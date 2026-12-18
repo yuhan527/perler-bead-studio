@@ -14,6 +14,7 @@ import {
   type BlueprintExportConfig
 } from '../utils/blueprintExporter'
 import { exportXianyuTriptychPng } from '../utils/collageExporter'
+import { exportA4PrintablePdf, type PdfPrintMode } from '../utils/pdfExporter'
 import AppIcon from './AppIcon.vue'
 
 const emit = defineEmits<{
@@ -38,6 +39,54 @@ const tileSpecs = computed<TileSpec[]>(() =>
 )
 
 const isMultiBoard = computed(() => tileSpecs.value.length > 1)
+
+function calcAxisPages(total: number, maxPerPage: number): number {
+  if (total <= maxPerPage) return 1
+  return 1 + Math.ceil((total - maxPerPage) / (maxPerPage - 1))
+}
+
+const pdfPageEstimates = computed(() => {
+  const stdGrid =
+    calcAxisPages(store.width.value, 42) * calcAxisPages(store.height.value, 54)
+  const actual5mmGrid =
+    calcAxisPages(store.width.value, 34) * calcAxisPages(store.height.value, 46)
+  return {
+    standardTotal: 1 + stdGrid,
+    actual5mmTotal: 1 + actual5mmGrid
+  }
+})
+
+async function handleA4PdfExport(mode: PdfPrintMode) {
+  isBusy.value = true
+  try {
+    const res = await exportA4PrintablePdf({
+      title: store.title.value,
+      width: store.width.value,
+      height: store.height.value,
+      grid: store.grid.value,
+      paletteSeries: store.paletteSeries.value,
+      paletteKit: store.paletteKit.value,
+      brandSystem: store.brandSystem.value,
+      renderStyle: exportRenderStyle.value,
+      showCodes: exportShowCodes.value,
+      mode,
+      mirrorH: exportMirrorH.value,
+      mirrorV: exportMirrorV.value,
+      creatorTag: store.watermark.text.trim()
+    })
+    store.showToast(
+      mode === 'actual-5mm'
+        ? `已导出 5mm 1:1 实寸垫板 A4 PDF（共 ${res.pageCount} 页，打印请选 100% 实际大小）`
+        : `已导出 A4 多页清晰打印 PDF（共 ${res.pageCount} 页，含纸质打勾耗材单）`,
+      'success'
+    )
+    void store.saveCurrentToHistory('auto-export', true)
+  } catch (err) {
+    store.showToast(err instanceof Error ? err.message : 'PDF 导出失败', 'warning')
+  } finally {
+    isBusy.value = false
+  }
+}
 
 function buildConfig(): BlueprintExportConfig {
   return {
@@ -135,7 +184,7 @@ async function handleXianyuTriptychExport() {
       height: store.height.value,
       grid: store.grid.value,
       brandSystem: store.brandSystem.value,
-      creatorTag: store.watermark.text || '予玥·小红书',
+      creatorTag: store.watermark.text.trim(),
       sourceImage: refImg
     })
     store.openExportPreview({
@@ -367,7 +416,7 @@ async function handlePurePixelExport() {
               class="studio-input wm-text-input"
               type="text"
               maxlength="40"
-              placeholder="输入水印文字（如：予玥·小红书）"
+              placeholder="输入你的昵称/水印（留空则仅显示通用声明）"
             />
             <div class="wm-controls">
               <div class="wm-opacity">
@@ -548,11 +597,43 @@ async function handlePurePixelExport() {
           </div>
         </div>
 
-        <!-- Card 3: Pure Pixel PNG -->
+        <!-- Card 3: A4 Multi-Page Print PDF (Standard & 1:1 5mm Pegboard Underlay) -->
+        <div class="export-card pdf-card">
+          <div class="export-card-head">
+            <div>
+              <h4>
+                3. A4 多页打印 PDF（学生党 & 宝妈纸质拼豆神器）
+                <span class="tile-badge active">含打勾耗材单 + 5cm 实寸校准尺</span>
+              </h4>
+              <p>
+                第 1 页自带真实烫豆预览 + <strong>带 <code>☐</code> 勾选框的纸质备豆清单</strong>，后续页按 A4 自动切分并保留 1 列/1 行重叠对齐拼缝。
+                选择 <strong>5mm 1:1 实寸垫板</strong>（打印选 100% 实际大小），纸张可直接垫在 5mm 透明拼豆板下照着放豆！
+              </p>
+            </div>
+          </div>
+          <div class="xianyu-actions">
+            <button
+              class="studio-btn primary"
+              :disabled="isBusy"
+              @click="handleA4PdfExport('actual-5mm')"
+            >
+              <AppIcon name="download" :size="14" /> 5mm 1:1 实寸垫板 PDF（约 {{ pdfPageEstimates.actual5mmTotal }} 页）
+            </button>
+            <button
+              class="studio-btn sage"
+              :disabled="isBusy"
+              @click="handleA4PdfExport('standard')"
+            >
+              <AppIcon name="download" :size="14" /> 标准 A4 清晰多页 PDF（约 {{ pdfPageEstimates.standardTotal }} 页）
+            </button>
+          </div>
+        </div>
+
+        <!-- Card 4: Pure Pixel PNG -->
         <div class="export-card">
           <div class="export-card-head">
             <div>
-              <h4>3. 纯像素原图 (透明底 PNG)</h4>
+              <h4>4. 纯像素原图 (透明底 PNG)</h4>
               <p>无网格线与文字，空位保留 Alpha 透明通道，适合分享展示或二次像素编辑。</p>
             </div>
             <div class="pixel-actions">
@@ -715,6 +796,11 @@ async function handlePurePixelExport() {
 .xianyu-card {
   border: 1.5px solid var(--accent);
   background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-card-soft));
+}
+
+.pdf-card {
+  border: 1.5px solid var(--sage);
+  background: color-mix(in srgb, var(--sage-soft) 45%, var(--bg-card-soft));
 }
 
 .xianyu-actions {

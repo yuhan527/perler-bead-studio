@@ -20,6 +20,7 @@ const emit = defineEmits<{
   (e: 'open-converter'): void
   (e: 'open-export'): void
   (e: 'open-history'): void
+  (e: 'open-help'): void
 }>()
 
 const store = useStudioStore()
@@ -68,7 +69,7 @@ async function handleQuickDirectExport(
         : mode === 'clean'
         ? '已生成「闲鱼无水印交付版」（已自动去水印）'
         : mode === 'xhs'
-        ? '已生成「小红书分享版」（自动带 11% 淡水印署名防盗）'
+        ? '已生成「小红书分享版」（自动带 12% 淡水印防盗）'
         : mode === 'mirror'
         ? '已生成左右镜像版超清图纸（支持长按保存）'
         : '已生成普通版超清图纸（支持长按保存）',
@@ -214,7 +215,7 @@ async function onJsonFileSelected(e: Event) {
       <button
         class="studio-btn"
         :disabled="isDirectExporting"
-        title="小红书分享版：自动开启 11% 淡水印 + 予玥·小红书 署名防盗"
+        title="小红书分享版：自动开启 12% 淡水印防盗（可在左侧自定义你的昵称）"
         @click="handleQuickDirectExport('xhs')"
       >
         <span>小红书版</span>
@@ -258,6 +259,14 @@ async function onJsonFileSelected(e: Event) {
         style="display: none"
         @change="onJsonFileSelected"
       />
+
+      <button
+        class="studio-btn"
+        title="新手 1 分钟指南：ΔE 相似色合并、逐行尺、分板接缝与 A4 实寸打印说明"
+        @click="emit('open-help')"
+      >
+        <span>帮助</span>
+      </button>
 
       <button
         class="studio-btn icon-only"

@@ -667,7 +667,7 @@ async function handleDirectExportPng(
         height: lastResult.value.height,
         grid: lastResult.value.grid,
         brandSystem: store.brandSystem.value,
-        creatorTag: store.watermark.text || '予玥·小红书',
+        creatorTag: store.watermark.text.trim(),
         sourceImage: loadedImage.value
       })
       toastMsg = '已生成「闲鱼三联对比主图」（原图 + 真实烫豆 + 色号特写）'
@@ -1229,7 +1229,7 @@ onBeforeUnmount(() => {
                   class="studio-input"
                   type="text"
                   maxlength="40"
-                  placeholder="输入水印文字（如：予玥·小红书）"
+                  placeholder="输入你的昵称/水印（留空不加个人署名）"
                 />
                 <div class="slider-row">
                   <span>水印透明度</span>
@@ -1305,7 +1305,7 @@ onBeforeUnmount(() => {
         <button
           class="studio-btn"
           :disabled="!lastResult || isExportingDirect"
-          title="小红书分享版：自动开启 11% 淡水印 + 予玥·小红书 署名防盗"
+          title="小红书分享版：自动开启 12% 淡水印防盗（使用你填写的昵称，留空则用通用防盗文字）"
           @click="handleDirectExportPng('xhs')"
         >
           <AppIcon name="download" :size="14" /> 小红书分享版

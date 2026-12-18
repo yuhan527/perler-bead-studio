@@ -67,7 +67,7 @@ async function handleGenerateXhsCover() {
       records: chosen,
       coverTitle: coverTitle.value,
       coverSubtitle: coverSubtitle.value,
-      creatorTag: store.watermark.text || '予玥·小红书',
+      creatorTag: store.watermark.text.trim(),
       brandSystem: store.brandSystem.value
     })
     store.openExportPreview({

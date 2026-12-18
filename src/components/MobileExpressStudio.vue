@@ -25,6 +25,7 @@ import AppIcon from './AppIcon.vue'
 const emit = defineEmits<{
   (e: 'switch-studio'): void
   (e: 'open-history'): void
+  (e: 'open-help'): void
 }>()
 
 const store = useStudioStore()
@@ -392,7 +393,7 @@ async function handleExpressExport(mode: 'preview' | 'clean' | 'xhs' | 'triptych
             height: lastResult.value.height,
             grid: lastResult.value.grid,
             brandSystem: store.brandSystem.value,
-            creatorTag: store.watermark.text || '予玥·小红书',
+            creatorTag: store.watermark.text.trim(),
             sourceImage: loadedImage.value
           })
 
@@ -452,8 +453,11 @@ onBeforeUnmount(() => {
         <strong>极速转图</strong>
       </div>
       <div class="header-right">
+        <button class="studio-btn small" @click="emit('open-help')">
+          帮助
+        </button>
         <button class="studio-btn small" @click="emit('open-history')">
-          <AppIcon name="clock" :size="13" /> 拼封面/历史
+          <AppIcon name="clock" :size="13" /> 拼封面
         </button>
         <button class="studio-btn small primary" @click="emit('switch-studio')">
           专业工作台

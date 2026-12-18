@@ -851,9 +851,11 @@ function renderBlueprintCanvas(params: SubRegionRenderParams): HTMLCanvasElement
       canvasH - 28
     )
   } else {
-    const creatorSig = params.watermark?.text?.trim() || '予玥·小红书'
+    const creatorSig = params.watermark?.text?.trim()
     ctx.fillText(
-      `${creatorSig}  ·  原创拼豆图纸（仅限手工参考，禁止搬运商用）  ·  ${new Date().toLocaleDateString('zh-CN')}`,
+      creatorSig
+        ? `${creatorSig}  ·  原创拼豆图纸（仅限手工参考，禁止搬运商用）  ·  ${new Date().toLocaleDateString('zh-CN')}`
+        : `拼豆像素图纸工作台  ·  高清制作图纸（仅限手工参考）  ·  ${new Date().toLocaleDateString('zh-CN')}`,
       canvasW / 2,
       canvasH - 28
     )
@@ -948,10 +950,10 @@ export async function exportClientPreviewPng(
     config.mirrorV
   )
   const brand = config.brandSystem ?? 'MARD'
-  const baseTag = config.watermark?.text?.trim() || '予玥·小红书'
+  const baseTag = config.watermark?.text?.trim()
   const previewWatermark: WatermarkOptions = {
     enabled: true,
-    text: `${baseTag} · 效果预览 禁搬运`,
+    text: baseTag ? `${baseTag} · 效果预览 禁搬运` : '效果预览 · 仅供确认 禁搬运',
     mode: 'tile',
     opacity: 0.28,
     size: 'md'
@@ -1039,8 +1041,8 @@ export async function exportCleanDeliveryPng(
 
 /**
  * Exports a Xiaohongshu Share Edition PNG (小红书分享版):
- * - Automatically enforces a tasteful light diagonal watermark (11% opacity, small text)
- *   + branded creator footer (`予玥·小红书`), preventing accidental naked-image leaks even if
+ * - Automatically enforces a tasteful light diagonal watermark (12% opacity, small text)
+ *   + creator footer (using user's custom nickname or neutral anti-theft notice), preventing accidental naked-image leaks even if
  *   watermark was previously turned off.
  */
 export async function exportXhsSharePng(
@@ -1057,12 +1059,12 @@ export async function exportXhsSharePng(
   const mirrorSuffix = getMirrorSuffix(config.mirrorH, config.mirrorV)
   const brand = config.brandSystem ?? 'MARD'
   const kitLabel = config.paletteKit ?? config.paletteSeries
-  const creatorText = config.watermark?.text?.trim() || '予玥·小红书'
+  const creatorText = config.watermark?.text?.trim() || '原创拼豆图纸 · 禁搬运'
   const lightWatermark: WatermarkOptions = {
     enabled: true,
     text: creatorText,
     mode: 'tile',
-    opacity: 0.11,
+    opacity: 0.12,
     size: 'sm'
   }
 

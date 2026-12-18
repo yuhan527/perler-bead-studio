@@ -150,8 +150,8 @@ export function defaultViewOptions(): ViewOptions {
 
 export function defaultWatermarkOptions(): WatermarkOptions {
   return {
-    enabled: true,
-    text: '予玥·小红书',
+    enabled: false,
+    text: '',
     mode: 'tile',
     opacity: 0.12,
     size: 'sm'

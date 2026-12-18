@@ -254,12 +254,18 @@ export async function exportXhsCoverCollagePng(params: {
   }
 
   // 4. Bottom Creator Footer
-  const sig = params.creatorTag.trim() || '予玥·小红书'
+  const sig = params.creatorTag.trim()
   ctx.fillStyle = '#857466'
   ctx.font = '700 22px "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(`${sig}  ·  原创拼豆图纸合集  ·  喜欢记得点个关注呀`, canvasW / 2, canvasH - 56)
+  ctx.fillText(
+    sig
+      ? `${sig}  ·  原创拼豆图纸合集  ·  喜欢记得点个关注呀`
+      : '原创拼豆图纸合集  ·  附精准色号  ·  喜欢记得点赞收藏呀',
+    canvasW / 2,
+    canvasH - 56
+  )
 
   const blob = await canvasToPngBlob(canvas)
   const safeName = sanitizeFilename(mainTitle)
@@ -522,7 +528,7 @@ export async function exportXianyuTriptychPng(params: {
       box.contentH,
       {
         enabled: true,
-        text: `${params.creatorTag.trim() || '予玥·小红书'} · 样例展示`,
+        text: params.creatorTag.trim() ? `${params.creatorTag.trim()} · 样例展示` : '样例展示 · 禁搬运',
         mode: 'tile',
         opacity: 0.2,
         size: 'sm'
@@ -538,7 +544,7 @@ export async function exportXianyuTriptychPng(params: {
   const miniH = ((params.height * 2.6) / 10).toFixed(1)
   const stdW = ((params.width * 5.0) / 10).toFixed(1)
   const stdH = ((params.height * 5.0) / 10).toFixed(1)
-  const sig = params.creatorTag.trim() || '予玥·小红书'
+  const sig = params.creatorTag.trim() || '高清定制图纸'
 
   ctx.fillStyle = '#FFFDF9'
   roundRectPath(ctx, sideMargin, canvasH - 128, canvasW - sideMargin * 2, 74, 18)
