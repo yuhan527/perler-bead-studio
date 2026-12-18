@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import type { SavedBlueprintRecord } from '../types/bead'
 import { useStudioStore } from '../composables/useStudioStore'
+import { useLicense } from '../composables/useLicense'
 import { buildLibraryBackupJson, parseLibraryBackupJson } from '../utils/historyDb'
 import { triggerBlobDownload } from '../utils/blueprintExporter'
 import { exportXhsCoverCollagePng } from '../utils/collageExporter'
@@ -12,6 +13,7 @@ const emit = defineEmits<{
 }>()
 
 const store = useStudioStore()
+const license = useLicense()
 
 const searchQuery = ref('')
 const editingId = ref<string | null>(null)
@@ -55,6 +57,7 @@ function getSelectedOrder(id: string): number {
 
 async function handleGenerateXhsCover() {
   if (selectedIds.value.length === 0 || isExportingCollage.value) return
+  if (!license.requirePro('小红书 3:4 真实烫豆合集封面')) return
   const recMap = new Map(store.historyRecords.value.map((r) => [r.id, r]))
   const chosen = selectedIds.value
     .map((id) => recMap.get(id))
@@ -256,6 +259,7 @@ onMounted(() => {
             >
               <AppIcon name="download" :size="14" />
               {{ isExportingCollage ? '拼图中...' : `生成 3:4 真实烫豆封面 (${selectedIds.length}合1)` }}
+              <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
             </button>
           </div>
           <div class="collage-inputs">

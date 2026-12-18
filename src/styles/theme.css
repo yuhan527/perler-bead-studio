@@ -330,6 +330,56 @@ input[type='range'] {
   cursor: pointer;
 }
 
+/* PRO Badge & Card Key Status Pill */
+.pro-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  line-height: 1.25;
+  background: linear-gradient(135deg, #e08e36, #c85c34);
+  color: #fffdf9;
+  flex-shrink: 0;
+}
+
+.studio-btn.primary .pro-tag,
+.studio-btn.sage .pro-tag {
+  background: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.license-pill {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid rgba(217, 111, 73, 0.42);
+  background: linear-gradient(135deg, rgba(236, 162, 107, 0.2), rgba(217, 111, 73, 0.14));
+  color: var(--accent-hover);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.license-pill:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(217, 111, 73, 0.2);
+}
+
+.license-pill.active {
+  border-color: rgba(88, 129, 107, 0.45);
+  background: rgba(88, 129, 107, 0.14);
+  color: #366a50;
+}
+
 /* Mobile Bottom-Sheet Modal Adaptation */
 @media (max-width: 720px) {
   .modal-overlay {

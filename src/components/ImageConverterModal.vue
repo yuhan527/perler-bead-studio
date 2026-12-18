@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type { ConvertOptions, PaletteKit } from '../types/bead'
 import { PALETTE_KIT_OPTIONS, getBeadByCode } from '../data/beadPalette'
 import { useStudioStore } from '../composables/useStudioStore'
+import { useLicense } from '../composables/useLicense'
 import { rgbToHex } from '../utils/colorScience'
 import {
   classifyImageStyle,
@@ -29,6 +30,7 @@ const emit = defineEmits<{
 }>()
 
 const store = useStudioStore()
+const license = useLicense()
 
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const previewCanvasRef = ref<HTMLCanvasElement | null>(null)
@@ -630,6 +632,19 @@ async function handleDirectExportPng(
   mode: 'normal' | 'mirror' | 'preview' | 'clean' | 'xhs' | 'triptych' = 'normal'
 ) {
   if (!lastResult.value) return
+  if (mode !== 'preview') {
+    const label =
+      mode === 'clean'
+        ? '无水印交付高清原图'
+        : mode === 'xhs'
+        ? '小红书自定义水印版'
+        : mode === 'triptych'
+        ? '闲鱼三联对比主图'
+        : mode === 'mirror'
+        ? '镜像超清图纸导出'
+        : '超清完整图纸导出'
+    if (!license.requirePro(label)) return
+  }
   isExportingDirect.value = true
   try {
     const kit = opts.paletteKit ?? opts.paletteSeries
@@ -659,7 +674,7 @@ async function handleDirectExportPng(
       toastMsg = '已生成「闲鱼无水印交付版」（已自动去水印 + 完整高清色号）'
     } else if (mode === 'xhs') {
       res = await exportXhsSharePng(baseCfg)
-      toastMsg = '已生成「小红书分享版」（自动带 11% 淡水印署名防盗）'
+      toastMsg = '已生成「小红书分享版」（自动带 12% 淡水印署名防盗）'
     } else if (mode === 'triptych') {
       res = await exportXianyuTriptychPng({
         title: store.title.value,
@@ -1293,6 +1308,7 @@ onBeforeUnmount(() => {
           @click="handleDirectExportPng('clean')"
         >
           无水印交付
+          <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
         </button>
         <button
           class="studio-btn"
@@ -1301,6 +1317,7 @@ onBeforeUnmount(() => {
           @click="handleDirectExportPng('triptych')"
         >
           闲鱼三联图
+          <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
         </button>
         <button
           class="studio-btn"
@@ -1309,6 +1326,7 @@ onBeforeUnmount(() => {
           @click="handleDirectExportPng('xhs')"
         >
           <AppIcon name="download" :size="14" /> 小红书分享版
+          <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
         </button>
         <button
           class="studio-btn primary"

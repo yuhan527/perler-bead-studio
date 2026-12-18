@@ -4,6 +4,7 @@ import type { ConvertOptions } from '../types/bead'
 import { PALETTE_KIT_OPTIONS, getBeadByCode } from '../data/beadPalette'
 import { BRAND_SYSTEMS } from '../data/brandMapping'
 import { useStudioStore } from '../composables/useStudioStore'
+import { useLicense } from '../composables/useLicense'
 import { rgbToHex } from '../utils/colorScience'
 import {
   classifyImageStyle,
@@ -29,6 +30,22 @@ const emit = defineEmits<{
 }>()
 
 const store = useStudioStore()
+const license = useLicense()
+
+let brandTapCount = 0
+let brandTapTimer: ReturnType<typeof setTimeout> | null = null
+function onExpressBrandTap() {
+  brandTapCount++
+  if (brandTapTimer) clearTimeout(brandTapTimer)
+  if (brandTapCount >= 7) {
+    brandTapCount = 0
+    license.openAdminModal()
+    return
+  }
+  brandTapTimer = setTimeout(() => {
+    brandTapCount = 0
+  }, 1500)
+}
 
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const previewCanvasRef = ref<HTMLCanvasElement | null>(null)
@@ -363,6 +380,15 @@ watch(
 
 async function handleExpressExport(mode: 'preview' | 'clean' | 'xhs' | 'triptych') {
   if (!lastResult.value || isExporting.value) return
+  if (mode !== 'preview') {
+    const label =
+      mode === 'clean'
+        ? '闲鱼无水印交付版'
+        : mode === 'xhs'
+        ? '小红书分享版(淡水印)'
+        : '闲鱼三联对比主图'
+    if (!license.requirePro(label)) return
+  }
   isExporting.value = true
   try {
     const cfg = {
@@ -448,19 +474,26 @@ onBeforeUnmount(() => {
   <div class="express-shell">
     <!-- Top Brand Header + Mode Switcher -->
     <header class="express-header studio-card">
-      <div class="express-brand">
+      <div class="express-brand" @click="onExpressBrandTap">
         <span class="brand-dot" />
         <strong>极速转图</strong>
       </div>
       <div class="header-right">
+        <button
+          class="express-pro-btn"
+          :class="{ active: license.isPro.value }"
+          @click="license.openActivationModal()"
+        >
+          {{ license.isPro.value ? license.remainingShort.value : '卡密' }}
+        </button>
         <button class="studio-btn small" @click="emit('open-help')">
           帮助
         </button>
         <button class="studio-btn small" @click="emit('open-history')">
-          <AppIcon name="clock" :size="13" /> 拼封面
+          拼封面
         </button>
         <button class="studio-btn small primary" @click="emit('switch-studio')">
-          专业工作台
+          工作台
         </button>
       </div>
     </header>
@@ -636,7 +669,7 @@ onBeforeUnmount(() => {
             :disabled="!lastResult || isExporting"
             @click="handleExpressExport('preview')"
           >
-            <strong>闲鱼防白嫖预览图</strong>
+            <strong>闲鱼防白嫖预览图 · 免费</strong>
             <span>真实烫豆 · 隐色号 · 高浓水印</span>
           </button>
 
@@ -645,7 +678,7 @@ onBeforeUnmount(() => {
             :disabled="!lastResult || isExporting"
             @click="handleExpressExport('clean')"
           >
-            <strong>闲鱼无水印交付版</strong>
+            <strong>闲鱼无水印交付版 <span v-if="!license.isPro.value" class="pro-tag">PRO</span></strong>
             <span>自动去水印 · 完整高清色号表</span>
           </button>
 
@@ -654,8 +687,8 @@ onBeforeUnmount(() => {
             :disabled="!lastResult || isExporting"
             @click="handleExpressExport('xhs')"
           >
-            <strong>小红书分享版</strong>
-            <span>自动带 11% 淡水印署名防盗</span>
+            <strong>小红书分享版 <span v-if="!license.isPro.value" class="pro-tag">PRO</span></strong>
+            <span>自动带 12% 淡水印署名防盗</span>
           </button>
 
           <button
@@ -663,7 +696,7 @@ onBeforeUnmount(() => {
             :disabled="!lastResult || isExporting"
             @click="handleExpressExport('triptych')"
           >
-            <strong>闲鱼三联对比主图</strong>
+            <strong>闲鱼三联对比主图 <span v-if="!license.isPro.value" class="pro-tag">PRO</span></strong>
             <span>原图 + 烫豆效果 + 色号特写</span>
           </button>
         </div>
@@ -719,6 +752,25 @@ onBeforeUnmount(() => {
   background: var(--accent);
   border: 3px solid var(--accent-soft);
   flex-shrink: 0;
+}
+
+.express-pro-btn {
+  height: 27px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  border: 1px solid rgba(217, 111, 73, 0.45);
+  background: rgba(217, 111, 73, 0.14);
+  color: var(--accent-hover);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.express-pro-btn.active {
+  border-color: rgba(88, 129, 107, 0.45);
+  background: rgba(88, 129, 107, 0.14);
+  color: #366a50;
 }
 
 .header-right {

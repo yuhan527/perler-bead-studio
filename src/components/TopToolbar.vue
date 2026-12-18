@@ -4,6 +4,7 @@ import type { BrandSystem, PaletteKit } from '../types/bead'
 import { PALETTE_KIT_OPTIONS } from '../data/beadPalette'
 import { BRAND_SYSTEMS } from '../data/brandMapping'
 import { useStudioStore } from '../composables/useStudioStore'
+import { useLicense } from '../composables/useLicense'
 import { buildProjectJson, parseProjectJson } from '../utils/projectStorage'
 import {
   exportCleanDeliveryPng,
@@ -24,13 +25,41 @@ const emit = defineEmits<{
 }>()
 
 const store = useStudioStore()
+const license = useLicense()
 const jsonInputRef = ref<HTMLInputElement | null>(null)
 const isDirectExporting = ref(false)
+
+// Hidden 7-tap owner shortcut on brand badge to open #admin key generator on mobile/desktop
+let brandTapCount = 0
+let brandTapTimer: ReturnType<typeof setTimeout> | null = null
+function onBrandBadgeTap() {
+  brandTapCount++
+  if (brandTapTimer) clearTimeout(brandTapTimer)
+  if (brandTapCount >= 7) {
+    brandTapCount = 0
+    license.openAdminModal()
+    return
+  }
+  brandTapTimer = setTimeout(() => {
+    brandTapCount = 0
+  }, 1500)
+}
 
 async function handleQuickDirectExport(
   mode: 'normal' | 'mirror' | 'preview' | 'clean' | 'xhs' = 'normal'
 ) {
   if (isDirectExporting.value) return
+  if (mode !== 'preview') {
+    const label =
+      mode === 'clean'
+        ? '无水印高清交付版'
+        : mode === 'xhs'
+        ? '小红书自定义水印版'
+        : mode === 'mirror'
+        ? '镜像超清图纸导出'
+        : '超清完整带色号图纸导出'
+    if (!license.requirePro(label)) return
+  }
   isDirectExporting.value = true
   try {
     const cfg = {
@@ -123,7 +152,7 @@ async function onJsonFileSelected(e: Event) {
 <template>
   <header class="top-toolbar studio-card">
     <div class="toolbar-left">
-      <div class="brand">
+      <div class="brand" @click="onBrandBadgeTap">
         <span class="brand-badge">
           <span class="bead-dot" />
         </span>
@@ -210,6 +239,7 @@ async function onJsonFileSelected(e: Event) {
       >
         <AppIcon name="download" :size="14" />
         <span>无水印交付</span>
+        <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
       </button>
 
       <button
@@ -219,6 +249,7 @@ async function onJsonFileSelected(e: Event) {
         @click="handleQuickDirectExport('xhs')"
       >
         <span>小红书版</span>
+        <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
       </button>
 
       <button
@@ -259,6 +290,16 @@ async function onJsonFileSelected(e: Event) {
         style="display: none"
         @change="onJsonFileSelected"
       />
+
+      <button
+        class="license-pill"
+        :class="{ active: license.isPro.value }"
+        :title="license.isPro.value ? `${license.tierLabel.value}，到期 ${license.expiresAtFormatted.value}` : '输入限时卡密解锁全部无水印/分板/PDF 导出'"
+        @click="license.openActivationModal()"
+      >
+        <AppIcon name="sparkle" :size="13" />
+        <span>{{ license.isPro.value ? `PRO · ${license.remainingShort.value}` : '卡密激活' }}</span>
+      </button>
 
       <button
         class="studio-btn"

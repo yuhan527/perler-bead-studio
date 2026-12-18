@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import type { RenderStyle, TileSpec } from '../types/bead'
 import { useStudioStore } from '../composables/useStudioStore'
+import { useLicense } from '../composables/useLicense'
 import {
   computeTileSpecs,
   exportAllTilesAsZip,
@@ -22,6 +23,7 @@ const emit = defineEmits<{
 }>()
 
 const store = useStudioStore()
+const license = useLicense()
 
 const exportRenderStyle = ref<RenderStyle>(store.viewOptions.renderStyle)
 const exportShowCodes = ref<boolean>(true)
@@ -57,6 +59,7 @@ const pdfPageEstimates = computed(() => {
 })
 
 async function handleA4PdfExport(mode: PdfPrintMode) {
+  if (!license.requirePro(mode === 'actual-5mm' ? '5mm 1:1 实寸垫板 A4 PDF' : 'A4 多页清晰打印 PDF')) return
   isBusy.value = true
   try {
     const res = await exportA4PrintablePdf({
@@ -127,6 +130,7 @@ async function handleClientPreviewExport() {
 }
 
 async function handleCleanDeliveryExport() {
+  if (!license.requirePro('闲鱼无水印交付版高清原图')) return
   isBusy.value = true
   try {
     const res = await exportCleanDeliveryPng(buildConfig())
@@ -147,6 +151,7 @@ async function handleCleanDeliveryExport() {
 }
 
 async function handleXhsShareExport() {
+  if (!license.requirePro('小红书分享版自定义水印图')) return
   isBusy.value = true
   try {
     const res = await exportXhsSharePng(buildConfig())
@@ -157,7 +162,7 @@ async function handleXhsShareExport() {
       width: res.width,
       height: res.height
     })
-    store.showToast('已生成「小红书分享版」（自动带 11% 淡水印署名防盗）', 'success')
+    store.showToast('已生成「小红书分享版」（自动带 12% 淡水印署名防盗）', 'success')
     void store.saveCurrentToHistory('auto-export', true)
   } catch (err) {
     store.showToast(err instanceof Error ? err.message : '小红书版导出失败', 'warning')
@@ -167,6 +172,7 @@ async function handleXhsShareExport() {
 }
 
 async function handleXianyuTriptychExport() {
+  if (!license.requirePro('闲鱼三联对比主图')) return
   isBusy.value = true
   try {
     let refImg: HTMLImageElement | null = null
@@ -203,6 +209,8 @@ async function handleXianyuTriptychExport() {
 }
 
 async function handleFullExport(overrideMirrorH?: boolean) {
+  const isMirror = overrideMirrorH ?? (exportMirrorH.value || exportMirrorV.value)
+  if (!license.requirePro(isMirror ? '镜像超清整图导出' : '超清完整带色号图纸导出')) return
   isBusy.value = true
   try {
     const cfg = buildConfig()
@@ -232,6 +240,7 @@ async function handleFullExport(overrideMirrorH?: boolean) {
 }
 
 async function handleTileSingleExport(tile: TileSpec) {
+  if (!license.requirePro('多板分块图纸导出')) return
   isBusy.value = true
   try {
     const res = await exportSingleTilePng(buildConfig(), tile)
@@ -251,6 +260,7 @@ async function handleTileSingleExport(tile: TileSpec) {
 }
 
 async function handleTileZipExport(includeMerged = false) {
+  if (!license.requirePro('多板分块打包 ZIP 导出')) return
   isBusy.value = true
   try {
     await exportAllTilesAsZip(buildConfig(), tileSpecs.value, includeMerged)
@@ -269,6 +279,7 @@ async function handleTileZipExport(includeMerged = false) {
 }
 
 async function handlePurePixelExport() {
+  if (!license.requirePro('纯像素透明底原图 PNG')) return
   isBusy.value = true
   try {
     const res = await exportPurePixelPng(
@@ -462,7 +473,7 @@ async function handlePurePixelExport() {
                 🔥 接单 & 运营 3 大一键出图模式（防手滑发错图）
               </h4>
               <p>
-                <strong>1) 闲鱼防白嫖预览图</strong>（真实烫豆 + 隐色号 + 高浓斜铺水印）；<strong>2) 闲鱼无水印交付版</strong>（自动去水印 + 完整高清色号表）；<strong>3) 小红书分享版</strong>（自动带 11% 淡水印署名防盗）。
+                <strong>1) 闲鱼防白嫖预览图</strong>（真实烫豆 + 隐色号 + 高浓斜铺水印，免费无限出）；<strong>2) 闲鱼无水印交付版</strong>（自动去水印 + 完整高清色号表）；<strong>3) 小红书分享版</strong>（自动带 12% 淡水印署名防盗）。
               </p>
             </div>
           </div>
@@ -472,7 +483,7 @@ async function handlePurePixelExport() {
               :disabled="isBusy"
               @click="handleClientPreviewExport"
             >
-              <AppIcon name="sparkle" :size="14" /> 闲鱼防白嫖预览图
+              <AppIcon name="sparkle" :size="14" /> 闲鱼防白嫖预览图（免费）
             </button>
             <button
               class="studio-btn sage"
@@ -480,6 +491,7 @@ async function handlePurePixelExport() {
               @click="handleCleanDeliveryExport"
             >
               <AppIcon name="download" :size="14" /> 闲鱼无水印交付版
+              <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
             </button>
             <button
               class="studio-btn"
@@ -487,6 +499,7 @@ async function handlePurePixelExport() {
               @click="handleXhsShareExport"
             >
               <AppIcon name="download" :size="14" /> 小红书分享版(淡水印)
+              <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
             </button>
             <button
               class="studio-btn"
@@ -494,6 +507,7 @@ async function handlePurePixelExport() {
               @click="handleXianyuTriptychExport"
             >
               <AppIcon name="image" :size="14" /> 拼闲鱼三联主图
+              <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
             </button>
           </div>
         </div>
@@ -522,6 +536,7 @@ async function handlePurePixelExport() {
                 @click="handleFullExport(false)"
               >
                 <AppIcon name="download" :size="14" /> 导出普通整图
+                <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
               </button>
               <button
                 class="studio-btn sage"
@@ -530,6 +545,7 @@ async function handlePurePixelExport() {
                 @click="handleFullExport(true)"
               >
                 <AppIcon name="flip-h" :size="14" /> 导出镜像整图
+                <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
               </button>
             </div>
           </div>
@@ -557,6 +573,7 @@ async function handlePurePixelExport() {
                 @click="handleTileZipExport(false)"
               >
                 <AppIcon name="download" :size="14" /> 仅打包分板 (.zip)
+                <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
               </button>
               <button
                 class="studio-btn primary"
@@ -564,6 +581,7 @@ async function handlePurePixelExport() {
                 @click="handleTileZipExport(true)"
               >
                 <AppIcon name="download" :size="14" /> 打包合图+全部分板
+                <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
               </button>
             </div>
           </div>
@@ -618,6 +636,7 @@ async function handlePurePixelExport() {
               @click="handleA4PdfExport('actual-5mm')"
             >
               <AppIcon name="download" :size="14" /> 5mm 1:1 实寸垫板 PDF（约 {{ pdfPageEstimates.actual5mmTotal }} 页）
+              <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
             </button>
             <button
               class="studio-btn sage"
@@ -625,6 +644,7 @@ async function handlePurePixelExport() {
               @click="handleA4PdfExport('standard')"
             >
               <AppIcon name="download" :size="14" /> 标准 A4 清晰多页 PDF（约 {{ pdfPageEstimates.standardTotal }} 页）
+              <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
             </button>
           </div>
         </div>
@@ -649,6 +669,7 @@ async function handlePurePixelExport() {
                 @click="handlePurePixelExport"
               >
                 <AppIcon name="download" :size="14" /> 导出像素图
+                <span v-if="!license.isPro.value" class="pro-tag">PRO</span>
               </button>
             </div>
           </div>

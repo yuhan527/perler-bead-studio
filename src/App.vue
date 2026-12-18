@@ -12,10 +12,14 @@ import ExportModal from './components/ExportModal.vue'
 import ExportResultModal from './components/ExportResultModal.vue'
 import HistoryModal from './components/HistoryModal.vue'
 import HelpModal from './components/HelpModal.vue'
+import ActivationModal from './components/ActivationModal.vue'
+import AdminKeyGenModal from './components/AdminKeyGenModal.vue'
 import MobileExpressStudio from './components/MobileExpressStudio.vue'
 import AppIcon from './components/AppIcon.vue'
+import { useLicense } from './composables/useLicense'
 
 const store = useStudioStore()
+const license = useLicense()
 
 const showResizeModal = ref(false)
 const showConverterModal = ref(false)
@@ -264,6 +268,14 @@ watch(
     />
     <HistoryModal v-if="showHistoryModal" @close="showHistoryModal = false" />
     <HelpModal v-if="showHelpModal" @close="showHelpModal = false" />
+    <ActivationModal
+      v-if="license.showActivationModal.value"
+      @close="license.closeActivationModal()"
+    />
+    <AdminKeyGenModal
+      v-if="license.showAdminModal.value"
+      @close="license.closeAdminModal()"
+    />
 
     <!-- Floating Toast Notifications -->
     <div class="toast-stack" aria-live="polite">
