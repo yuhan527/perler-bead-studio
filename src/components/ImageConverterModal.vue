@@ -46,8 +46,8 @@ const lastResult = ref<ConversionResult | null>(null)
 const convertMs = ref<number>(0)
 
 const opts = reactive<ConvertOptions>({
-  targetWidth: Math.min(208, Math.max(80, store.width.value)),
-  targetHeight: Math.min(208, Math.max(80, store.height.value)),
+  targetWidth: Math.min(208, Math.max(78, store.width.value)),
+  targetHeight: Math.min(208, Math.max(78, store.height.value)),
   fitMode: 'contain',
   cropZoom: 1,
   cropOffsetX: 0,
@@ -81,7 +81,7 @@ const opts = reactive<ConvertOptions>({
 
 const bgHex = computed(() => rgbToHex(opts.bgColor[0], opts.bgColor[1], opts.bgColor[2]))
 
-const sizePresets = [29, 40, 52, 80, 104, 156, 208]
+const sizePresets = [29, 40, 52, 78, 104, 156, 208]
 
 function setSquarePreset(n: number) {
   opts.targetWidth = n
@@ -307,7 +307,7 @@ function loadFile(file: File) {
     const style = classifyImageStyle(img, opts.removeBg ? detected.color : undefined)
     const curMax = Math.max(opts.targetWidth, opts.targetHeight)
     if (style === 'cartoon') {
-      if (curMax < 80) fitAspectToMax(80)
+      if (curMax < 78) fitAspectToMax(78)
       opts.cartoonMode = true
       opts.outlineWeight = 'normal'
       opts.colorMergeDeltaE = 7.5
@@ -798,7 +798,7 @@ onBeforeUnmount(() => {
           </div>
           <span class="quick-label">
             当前格数 <strong class="mono">{{ opts.targetWidth }}×{{ opts.targetHeight }}</strong>
-            <span class="quick-tip">（格数越多越高清，人像建议 ≥80 格）</span>
+            <span class="quick-tip">（格数越多越高清，人像建议 ≥78 格）</span>
           </span>
           <div class="quick-actions">
             <button

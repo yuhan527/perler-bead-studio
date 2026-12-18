@@ -74,7 +74,7 @@ const opts = reactive<ConvertOptions>({
 })
 
 const bgHex = computed(() => rgbToHex(opts.bgColor[0], opts.bgColor[1], opts.bgColor[2]))
-const quickSizes = [29, 40, 52, 80, 104]
+const quickSizes = [29, 40, 52, 78, 104]
 
 function triggerUpload() {
   fileInputRef.value?.click()
