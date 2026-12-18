@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useStudioStore } from './composables/useStudioStore'
 import TopToolbar from './components/TopToolbar.vue'
 import LeftToolbox from './components/LeftToolbox.vue'
@@ -11,6 +11,7 @@ import ImageConverterModal from './components/ImageConverterModal.vue'
 import ExportModal from './components/ExportModal.vue'
 import ExportResultModal from './components/ExportResultModal.vue'
 import HistoryModal from './components/HistoryModal.vue'
+import MobileExpressStudio from './components/MobileExpressStudio.vue'
 import AppIcon from './components/AppIcon.vue'
 
 const store = useStudioStore()
@@ -19,6 +20,23 @@ const showResizeModal = ref(false)
 const showConverterModal = ref(false)
 const showExportModal = ref(false)
 const showHistoryModal = ref(false)
+
+// Mobile Express Mode: opens cleanly on mobile (<= 860px) for 1-minute order fulfillment;
+// users can switch freely between "极速转图" and "专业工作台" at any time!
+const isMobileViewport = ref(typeof window !== 'undefined' ? window.innerWidth <= 860 : false)
+const mobileExpressMode = ref(isMobileViewport.value)
+
+function onWindowResize() {
+  isMobileViewport.value = window.innerWidth <= 860
+}
+
+onMounted(() => {
+  window.addEventListener('resize', onWindowResize)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onWindowResize)
+})
 
 // Mobile bottom drawer state (<= 860px)
 type MobileSheetTab = 'tools' | 'palette' | 'bom' | null
@@ -52,12 +70,28 @@ watch(
 
 <template>
   <div class="studio-shell">
-    <TopToolbar
-      @open-resize="showResizeModal = true"
-      @open-converter="showConverterModal = true"
-      @open-export="showExportModal = true"
+    <!-- Mobile Express Converter View (default on <= 860px, switchable to full workbench in 1 tap!) -->
+    <MobileExpressStudio
+      v-if="isMobileViewport && mobileExpressMode"
+      @switch-studio="mobileExpressMode = false"
       @open-history="showHistoryModal = true"
     />
+
+    <template v-else>
+      <TopToolbar
+        @open-resize="showResizeModal = true"
+        @open-converter="showConverterModal = true"
+        @open-export="showExportModal = true"
+        @open-history="showHistoryModal = true"
+      />
+
+      <!-- Mobile Quick Return Banner to Express Mode -->
+      <div v-if="isMobileViewport" class="mobile-mode-strip">
+        <button class="mode-tab-btn" @click="mobileExpressMode = true">
+          ⚡ 切回极速转图
+        </button>
+        <span class="mode-tab-active">🎨 专业工作台（手修像素）</span>
+      </div>
 
     <main class="studio-workspace">
       <div class="desktop-only-left">
@@ -213,6 +247,7 @@ watch(
         </div>
       </div>
     </div>
+    </template>
 
     <!-- Studio Modals -->
     <ResizeModal v-if="showResizeModal" @close="showResizeModal = false" />
@@ -248,6 +283,34 @@ watch(
   flex-direction: column;
   gap: 10px;
   background: var(--bg-app);
+}
+
+.mobile-mode-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.mode-tab-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 800;
+  font-size: 11px;
+}
+
+.mode-tab-active {
+  color: var(--text-muted);
+  font-weight: 600;
 }
 
 .studio-workspace {

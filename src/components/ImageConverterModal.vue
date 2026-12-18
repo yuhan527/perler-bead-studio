@@ -18,7 +18,8 @@ import {
   drawWatermarkOnRect,
   exportCleanDeliveryPng,
   exportClientPreviewPng,
-  exportFullBlueprintPng
+  exportFullBlueprintPng,
+  exportXhsSharePng
 } from '../utils/blueprintExporter'
 import { exportXianyuTriptychPng } from '../utils/collageExporter'
 import AppIcon from './AppIcon.vue'
@@ -621,7 +622,7 @@ function resetColorAdjust() {
 const isExportingDirect = ref(false)
 
 async function handleDirectExportPng(
-  mode: 'normal' | 'mirror' | 'preview' | 'clean' | 'triptych' = 'normal'
+  mode: 'normal' | 'mirror' | 'preview' | 'clean' | 'xhs' | 'triptych' = 'normal'
 ) {
   if (!lastResult.value) return
   isExportingDirect.value = true
@@ -648,10 +649,13 @@ async function handleDirectExportPng(
     let toastMsg = ''
     if (mode === 'preview') {
       res = await exportClientPreviewPng(baseCfg)
-      toastMsg = '已生成「防白嫖客户预览图」（隐色号 + 高浓水印，长按即可发闲鱼）'
+      toastMsg = '已生成「闲鱼防白嫖预览图」（隐色号 + 高浓水印，长按即可发闲鱼）'
     } else if (mode === 'clean') {
       res = await exportCleanDeliveryPng(baseCfg)
-      toastMsg = '已生成「付费交付无水印图」（已自动去水印 + 完整高清色号）'
+      toastMsg = '已生成「闲鱼无水印交付版」（已自动去水印 + 完整高清色号）'
+    } else if (mode === 'xhs') {
+      res = await exportXhsSharePng(baseCfg)
+      toastMsg = '已生成「小红书分享版」（自动带 11% 淡水印署名防盗）'
     } else if (mode === 'triptych') {
       res = await exportXianyuTriptychPng({
         title: store.title.value,
@@ -732,9 +736,9 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="modal-body">
-        <!-- 3 One-Click Commercial Scene Presets (Fast 10s Order Fulfillment!) -->
+        <!-- 3 One-Click Commercial Scene Presets + Top-Row One-Click Remove Background -->
         <div v-if="sourceUrl" class="scene-preset-bar">
-          <span class="scene-label">⚡ 一键场景预设</span>
+          <span class="scene-label">⚡ 一键预设</span>
           <div class="scene-pills">
             <button
               class="scene-pill"
@@ -762,6 +766,15 @@ onBeforeUnmount(() => {
             >
               <strong>真人照片/巨幅</strong>
               <span class="mono">104格 · 35色</span>
+            </button>
+            <button
+              class="scene-pill bg-cut-pill"
+              :class="{ active: opts.removeBg }"
+              title="一键抠除四周纯色背景，保留干净白网格不占豆"
+              @click="opts.removeBg = !opts.removeBg"
+            >
+              <span class="pill-swatch" :style="{ backgroundColor: bgHex }" />
+              <strong>{{ opts.removeBg ? '已去背景' : '一键去背景' }}</strong>
             </button>
           </div>
         </div>
@@ -1290,10 +1303,10 @@ onBeforeUnmount(() => {
         <button
           class="studio-btn"
           :disabled="!lastResult || isExportingDirect"
-          title="带当前水印直接导出普通版 PNG（适合发小红书）"
-          @click="handleDirectExportPng('normal')"
+          title="小红书分享版：自动开启 11% 淡水印 + 予玥·小红书 署名防盗"
+          @click="handleDirectExportPng('xhs')"
         >
-          <AppIcon name="download" :size="14" /> 导出带水印图
+          <AppIcon name="download" :size="14" /> 小红书分享版
         </button>
         <button
           class="studio-btn primary"
@@ -1395,6 +1408,20 @@ onBeforeUnmount(() => {
 
 .scene-pill.active span {
   color: rgba(255, 255, 255, 0.88);
+}
+
+.bg-cut-pill.active {
+  background: var(--sage);
+  border-color: var(--sage);
+  color: #ffffff;
+}
+
+.pill-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  flex-shrink: 0;
 }
 
 .preview-shield-btn {

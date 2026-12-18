@@ -9,6 +9,7 @@ import {
   exportCleanDeliveryPng,
   exportClientPreviewPng,
   exportFullBlueprintPng,
+  exportXhsSharePng,
   sanitizeFilename,
   triggerBlobDownload
 } from '../utils/blueprintExporter'
@@ -25,7 +26,9 @@ const store = useStudioStore()
 const jsonInputRef = ref<HTMLInputElement | null>(null)
 const isDirectExporting = ref(false)
 
-async function handleQuickDirectExport(mode: 'normal' | 'mirror' | 'preview' | 'clean' = 'normal') {
+async function handleQuickDirectExport(
+  mode: 'normal' | 'mirror' | 'preview' | 'clean' | 'xhs' = 'normal'
+) {
   if (isDirectExporting.value) return
   isDirectExporting.value = true
   try {
@@ -49,6 +52,8 @@ async function handleQuickDirectExport(mode: 'normal' | 'mirror' | 'preview' | '
         ? await exportClientPreviewPng(cfg)
         : mode === 'clean'
         ? await exportCleanDeliveryPng(cfg)
+        : mode === 'xhs'
+        ? await exportXhsSharePng(cfg)
         : await exportFullBlueprintPng(cfg)
     store.openExportPreview({
       blob: res.blob,
@@ -59,9 +64,11 @@ async function handleQuickDirectExport(mode: 'normal' | 'mirror' | 'preview' | '
     })
     store.showToast(
       mode === 'preview'
-        ? '已生成「防白嫖客户预览图」（隐色号 + 高浓水印）'
+        ? '已生成「闲鱼防白嫖预览图」（隐色号 + 高浓水印）'
         : mode === 'clean'
-        ? '已生成「付费交付无水印图」（已自动去水印）'
+        ? '已生成「闲鱼无水印交付版」（已自动去水印）'
+        : mode === 'xhs'
+        ? '已生成「小红书分享版」（自动带 11% 淡水印署名防盗）'
         : mode === 'mirror'
         ? '已生成左右镜像版超清图纸（支持长按保存）'
         : '已生成普通版超清图纸（支持长按保存）',
@@ -207,10 +214,10 @@ async function onJsonFileSelected(e: Event) {
       <button
         class="studio-btn"
         :disabled="isDirectExporting"
-        title="带当前小红书水印直接导出普通版超清完整图纸 PNG"
-        @click="handleQuickDirectExport('normal')"
+        title="小红书分享版：自动开启 11% 淡水印 + 予玥·小红书 署名防盗"
+        @click="handleQuickDirectExport('xhs')"
       >
-        <span>小红书图</span>
+        <span>小红书版</span>
       </button>
 
       <button

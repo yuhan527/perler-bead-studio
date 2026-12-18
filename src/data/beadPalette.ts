@@ -418,15 +418,27 @@ export function getBeadByCode(code: string | null | undefined): BeadColor | unde
   return BEAD_COLOR_MAP.get(code)
 }
 
+export const KIT_24_CODES: readonly string[] = [
+  'A01', 'A04', 'A07',
+  'B03', 'B05', 'B08',
+  'C03', 'C05', 'C08',
+  'D06', 'D08',
+  'E02', 'E04',
+  'F02', 'F05',
+  'G01', 'G03', 'G05', 'G07', 'G08',
+  'H01', 'H02', 'H04', 'H07'
+]
+
 export const KIT_48_CODES: readonly string[] = [
-  'A01', 'A03', 'A04', 'A06', 'A07', 'A10',
-  'B01', 'B02', 'B03', 'B05', 'B07', 'B08',
-  'C02', 'C03', 'C04', 'C05', 'C07', 'C08',
-  'D01', 'D03', 'D06', 'D07', 'D08',
-  'E01', 'E02', 'E04', 'E06', 'E08',
-  'F01', 'F02', 'F04', 'F05', 'F08',
-  'G01', 'G02', 'G03', 'G05', 'G07', 'G08', 'G10',
-  'H01', 'H02', 'H03', 'H04', 'H05', 'H06', 'H07',
+  ...KIT_24_CODES,
+  'A03', 'A06', 'A10',
+  'B01', 'B02', 'B07',
+  'C02', 'C04', 'C07',
+  'D01', 'D03', 'D07',
+  'E01', 'E06', 'E08',
+  'F01', 'F04', 'F08',
+  'G02', 'G10',
+  'H03', 'H05', 'H06',
   'M04'
 ]
 
@@ -456,32 +468,49 @@ export const KIT_96_CODES: readonly string[] = [
   'M02'
 ]
 
-export const KIT_144_CODES: readonly string[] = [
+export const KIT_120_CODES: readonly string[] = [
   ...KIT_96_CODES,
-  'A13', 'A14', 'A15', 'A16', 'A17', 'A18',
-  'B14', 'B15', 'B16', 'B17', 'B18', 'B19',
-  'C13', 'C14', 'C15', 'C16', 'C17', 'C18',
-  'D12', 'D13', 'D14', 'D15', 'D16', 'D17',
-  'E12', 'E13', 'E14', 'E15', 'E16', 'E17',
-  'F12', 'F13', 'F14', 'F15', 'F16', 'F17',
-  'G14', 'G15', 'G16', 'G17',
-  'H09', 'H12', 'H14', 'H15',
-  'M03', 'M05', 'M06', 'M08'
+  'A13', 'A14', 'A15',
+  'B14', 'B15', 'B16',
+  'C13', 'C14', 'C15',
+  'D12', 'D13', 'D14',
+  'E12', 'E13', 'E14',
+  'F12', 'F13', 'F14',
+  'G14', 'G15',
+  'H09', 'H12',
+  'M03', 'M05'
+]
+
+export const KIT_144_CODES: readonly string[] = [
+  ...KIT_120_CODES,
+  'A16', 'A17', 'A18',
+  'B17', 'B18', 'B19',
+  'C16', 'C17', 'C18',
+  'D15', 'D16', 'D17',
+  'E15', 'E16', 'E17',
+  'F15', 'F16', 'F17',
+  'G16', 'G17',
+  'H14', 'H15',
+  'M06', 'M08'
 ]
 
 const KIT_CODE_SETS: Partial<Record<PaletteKit, ReadonlySet<string>>> = {
+  '24': new Set(KIT_24_CODES),
   '48': new Set(KIT_48_CODES),
   '72': new Set(KIT_72_CODES),
   '96': new Set(KIT_96_CODES),
+  '120': new Set(KIT_120_CODES),
   '144': new Set(KIT_144_CODES)
 }
 
 export const PALETTE_KIT_OPTIONS: ReadonlyArray<{ value: PaletteKit; label: string; short: string }> = [
+  { value: '24', label: '迷你 24色', short: '24色' },
   { value: '48', label: '入门 48色', short: '48色' },
   { value: '72', label: '进阶 72色', short: '72色' },
   { value: '96', label: '常用 96色', short: '96色' },
+  { value: '120', label: '标准 120色', short: '120色' },
   { value: '144', label: '大盒 144色', short: '144色' },
-  { value: '221', label: '标准 221色', short: '221色' },
+  { value: '221', label: '全色 221色', short: '221色' },
   { value: '291', label: '全量 291色', short: '291色' }
 ]
 

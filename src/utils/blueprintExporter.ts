@@ -1038,6 +1038,63 @@ export async function exportCleanDeliveryPng(
 }
 
 /**
+ * Exports a Xiaohongshu Share Edition PNG (小红书分享版):
+ * - Automatically enforces a tasteful light diagonal watermark (11% opacity, small text)
+ *   + branded creator footer (`予玥·小红书`), preventing accidental naked-image leaks even if
+ *   watermark was previously turned off.
+ */
+export async function exportXhsSharePng(
+  config: BlueprintExportConfig
+): Promise<ExportedPngResult> {
+  const effectiveGrid = resolveExportGrid(
+    config.grid,
+    config.width,
+    config.height,
+    config.mirrorH,
+    config.mirrorV
+  )
+  const mirrorTag = getMirrorLabel(config.mirrorH, config.mirrorV)
+  const mirrorSuffix = getMirrorSuffix(config.mirrorH, config.mirrorV)
+  const brand = config.brandSystem ?? 'MARD'
+  const kitLabel = config.paletteKit ?? config.paletteSeries
+  const creatorText = config.watermark?.text?.trim() || '予玥·小红书'
+  const lightWatermark: WatermarkOptions = {
+    enabled: true,
+    text: creatorText,
+    mode: 'tile',
+    opacity: 0.11,
+    size: 'sm'
+  }
+
+  const canvas = renderBlueprintCanvas({
+    title: `${config.title}${config.mirrorH || config.mirrorV ? ' (镜像版)' : ''}`,
+    subtitle: `完整高清拼豆制作图纸（小红书分享版）· 含四边坐标尺、10格基准线与精确色号清单${mirrorTag}`,
+    fullWidth: config.width,
+    fullHeight: config.height,
+    grid: effectiveGrid,
+    paletteSeries: config.paletteSeries,
+    paletteKit: config.paletteKit,
+    brandSystem: brand,
+    renderStyle: config.renderStyle,
+    showCodes: true,
+    pegboardSize: config.pegboardSize,
+    showPegboardLines: config.showPegboardLines ?? false,
+    watermark: lightWatermark,
+    colStart: 0,
+    colEnd: config.width - 1,
+    rowStart: 0,
+    rowEnd: config.height - 1,
+    isTile: false
+  })
+
+  const blob = await canvasToPngBlob(canvas)
+  const safeName = sanitizeFilename(config.title)
+  const filename = `${safeName}_小红书分享_${config.width}x${config.height}_${brand}${kitLabel}${mirrorSuffix}.png`
+  triggerBlobDownload(blob, filename)
+  return { blob, filename, width: canvas.width, height: canvas.height }
+}
+
+/**
  * Renders a single tile canvas (also reusable for preview thumbnails in ExportModal).
  */
 export function renderTileBlueprintCanvas(

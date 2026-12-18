@@ -2,7 +2,7 @@ export const MAX_CANVAS_DIM = 208
 
 export type PaletteSeries = '221' | '291'
 
-export type PaletteKit = '48' | '72' | '96' | '144' | '221' | '291'
+export type PaletteKit = '24' | '48' | '72' | '96' | '120' | '144' | '221' | '291'
 
 export type BrandSystem = 'MARD' | 'COCO' | '漫漫' | '盼盼' | '咪小窝'
 

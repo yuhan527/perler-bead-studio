@@ -10,6 +10,7 @@ import {
   exportFullBlueprintPng,
   exportPurePixelPng,
   exportSingleTilePng,
+  exportXhsSharePng,
   type BlueprintExportConfig
 } from '../utils/blueprintExporter'
 import { exportXianyuTriptychPng } from '../utils/collageExporter'
@@ -91,6 +92,26 @@ async function handleCleanDeliveryExport() {
     void store.saveCurrentToHistory('auto-export', true)
   } catch (err) {
     store.showToast(err instanceof Error ? err.message : '交付图导出失败', 'warning')
+  } finally {
+    isBusy.value = false
+  }
+}
+
+async function handleXhsShareExport() {
+  isBusy.value = true
+  try {
+    const res = await exportXhsSharePng(buildConfig())
+    store.openExportPreview({
+      blob: res.blob,
+      filename: res.filename,
+      title: `${store.title.value}（小红书分享版）`,
+      width: res.width,
+      height: res.height
+    })
+    store.showToast('已生成「小红书分享版」（自动带 11% 淡水印署名防盗）', 'success')
+    void store.saveCurrentToHistory('auto-export', true)
+  } catch (err) {
+    store.showToast(err instanceof Error ? err.message : '小红书版导出失败', 'warning')
   } finally {
     isBusy.value = false
   }
@@ -384,15 +405,15 @@ async function handlePurePixelExport() {
           </div>
         </div>
 
-        <!-- Card 0: Xianyu Order Fulfillment Quick Card -->
+        <!-- Card 0: 3 One-Click Commercial Modes (Xianyu Preview / Xianyu Clean / XHS Share) -->
         <div class="export-card xianyu-card">
           <div class="export-card-head">
             <div>
               <h4>
-                🔥 闲鱼接单专属出图（防白嫖确认 + 一键无水印交付）
+                🔥 接单 & 运营 3 大一键出图模式（防手滑发错图）
               </h4>
               <p>
-                <strong>接单两步走：</strong>先发「客户预览图」（真实烫豆 + 隐藏全部色号与色号表 + 高浓度斜铺水印，防白嫖退款）；客户确认满意后再点「交付无水印图」（自动关掉 <code>予玥·小红书</code> 水印，发给付费买家更体面，且不会改动你平时发小红书的水印设置）。
+                <strong>1) 闲鱼防白嫖预览图</strong>（真实烫豆 + 隐色号 + 高浓斜铺水印）；<strong>2) 闲鱼无水印交付版</strong>（自动去水印 + 完整高清色号表）；<strong>3) 小红书分享版</strong>（自动带 11% 淡水印署名防盗）。
               </p>
             </div>
           </div>
@@ -402,21 +423,28 @@ async function handlePurePixelExport() {
               :disabled="isBusy"
               @click="handleClientPreviewExport"
             >
-              <AppIcon name="sparkle" :size="14" /> 导出客户预览图（防白嫖）
+              <AppIcon name="sparkle" :size="14" /> 闲鱼防白嫖预览图
             </button>
             <button
               class="studio-btn sage"
               :disabled="isBusy"
               @click="handleCleanDeliveryExport"
             >
-              <AppIcon name="download" :size="14" /> 导出交付无水印图
+              <AppIcon name="download" :size="14" /> 闲鱼无水印交付版
+            </button>
+            <button
+              class="studio-btn"
+              :disabled="isBusy"
+              @click="handleXhsShareExport"
+            >
+              <AppIcon name="download" :size="14" /> 小红书分享版(淡水印)
             </button>
             <button
               class="studio-btn"
               :disabled="isBusy"
               @click="handleXianyuTriptychExport"
             >
-              <AppIcon name="image" :size="14" /> 拼闲鱼三联展示主图
+              <AppIcon name="image" :size="14" /> 拼闲鱼三联主图
             </button>
           </div>
         </div>
